@@ -11,7 +11,7 @@ Pushes to `main` deploy automatically through `.github/workflows/deploy.yml`. Be
 - **Whisker's report:** template-based, with no AI API. Rain timing is quoted only from hours the hourly data marks as likely wet (≥50% chance or ≥0.3 mm), looking 12 hours ahead. For example: *"Dry for lunch. Bring an umbrella for the trip home — rain from about 4 PM."*
 - **Moods:** sunny (sunglasses), cloudy, rainy (yellow raincoat), cold or snowy (scarf), and night (nightcap). The page palette follows the mood.
 - **Remembers you:** °C/°F choice and last place are kept in `localStorage`. The default unit comes from your locale.
-- **Handles failure:** loading, location denied or unavailable, failed or incomplete requests (with retry), and searches with no results.
+- **Handles failure:** loading, location denied or unavailable,  failed or incomplete requests (with retry), and searches with no results.
 
 ## Run it
 

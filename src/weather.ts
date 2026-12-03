@@ -39,6 +39,18 @@ export interface Hour {
   isDay: boolean;
 }
 
+interface Day {
+  date: string;
+  maxC: number;
+  minC: number;
+  code: number | null;
+  pop: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  peakUv: number | null;
+  maxWindKmh: number | null;
+}
+
 export interface WeatherModel {
   place: Place;
   current: {
@@ -51,7 +63,8 @@ export interface WeatherModel {
     windKmh: number;
     precipMm: number;
   };
-  today: { date: string; maxC: number; minC: number };
+  today: Day;
+  outlook: Day[];
   /** The next 24 hours, starting with the current hour. */
   hours: Hour[];
 }
@@ -131,14 +144,27 @@ export function buildModel(raw: RawForecast, place: Place, now?: string): Weathe
         precipMm: 0,
       };
 
+  const daily = raw.daily;
+  const outlook = daily.time.slice(dayIdx, dayIdx + 7).map((day, offset): Day => {
+    const i = dayIdx + offset;
+    return {
+      date: day,
+      maxC: daily.temperature_2m_max[i],
+      minC: daily.temperature_2m_min[i],
+      code: daily.weather_code?.[i] ?? null,
+      pop: daily.precipitation_probability_max?.[i] ?? null,
+      sunrise: daily.sunrise?.[i] ?? null,
+      sunset: daily.sunset?.[i] ?? null,
+      peakUv: daily.uv_index_max?.[i] ?? null,
+      maxWindKmh: daily.wind_speed_10m_max?.[i] ?? null,
+    };
+  });
+
   return {
     place,
     current,
-    today: {
-      date,
-      maxC: raw.daily.temperature_2m_max[dayIdx],
-      minC: raw.daily.temperature_2m_min[dayIdx],
-    },
+    today: { ...outlook[0], date },
+    outlook,
     hours,
   };
 }

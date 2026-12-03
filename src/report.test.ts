@@ -180,6 +180,32 @@ describe('replaying a cached forecast', () => {
     const m = buildModel(raw, place, '2026-12-02T01:00')!;
     expect(m.today.date).toBe('2026-12-02');
     expect(m.today.maxC).toBe(13);
+    expect(m.outlook).toEqual([expect.objectContaining({
+      date: '2026-12-02',
+      sunrise: null,
+      peakUv: null,
+    })]);
+  });
+
+  it('pairs the next day with its own sunrise and preserves zero daily values', () => {
+    const next = {
+      ...raw,
+      daily: {
+        ...raw.daily,
+        sunrise: ['2026-12-01T07:10', '2026-12-02T07:11'],
+        uv_index_max: [2.5, 0],
+        wind_speed_10m_max: [26, 0],
+        precipitation_probability_max: [45, 0],
+      },
+    };
+    const m = buildModel(next, place, '2026-12-02T01:00')!;
+    expect(m.outlook[0]).toMatchObject({
+      date: '2026-12-02',
+      sunrise: '2026-12-02T07:11',
+      peakUv: 0,
+      maxWindKmh: 0,
+      pop: 0,
+    });
   });
 
   it('gives up once the forecast no longer covers now', () => {

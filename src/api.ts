@@ -79,14 +79,16 @@ const US_STATES: Record<string, string> = {
   va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
   dc: 'district of columbia',
 };
+const US_STATE_NAMES = Object.values(US_STATES).sort((a, b) => b.length - a.length);
 
 interface GeoResult extends Place {
   country_code?: string;
   admin2?: string;
 }
 
-async function geoSearch(name: string, count: number, signal?: AbortSignal): Promise<GeoResult[]> {
+async function geoSearch(name: string, count: number, signal?: AbortSignal, countryCode?: string): Promise<GeoResult[]> {
   const params = new URLSearchParams({ name, count: String(count), language: 'en', format: 'json' });
+  if (countryCode) params.set('countryCode', countryCode);
   const data = await getJson<{ results?: GeoResult[] }>(`${GEO_URL}?${params}`, signal);
   return data.results ?? [];
 }
@@ -100,17 +102,25 @@ function matchesHint(r: GeoResult, hint: string): boolean {
 }
 
 /**
- * Open-Meteo only matches the place name, so "minden nv" finds nothing. Split the
- * query into a name plus region hints ("nv", "nevada", "uk"…), search the name, and
- * keep results whose region matches the hints.
+ * Query US state qualifiers before the geocoder limits the results. For other
+ * hints, try matching the returned regions and counties locally.
  */
 export async function searchPlaces(query: string, signal?: AbortSignal): Promise<Place[]> {
   const tokens = query.split(/[\s,.]+/).filter(Boolean);
   if (!tokens.length) return [];
 
+  const normalized = tokens.join(' ').toLowerCase();
+  const stateHint = Object.keys(US_STATES).find((code) => normalized.endsWith(` ${code}`))
+    ?? US_STATE_NAMES.find((state) => normalized.endsWith(` ${state}`));
+  let qualified: GeoResult[] = [];
+  if (stateHint && !US_STATE_NAMES.includes(normalized)) {
+    const name = tokens.join(' ').slice(0, -(stateHint.length + 1));
+    const state = US_STATES[stateHint] ?? stateHint;
+    qualified = await geoSearch(`${name}, ${state}`, 6, signal, 'US');
+  }
   let fallback: GeoResult[] = [];
   // Longest name first ("new york ny" -> "new york" + "ny"), then shorter prefixes.
-  for (let k = tokens.length; k >= Math.max(1, tokens.length - 2); k--) {
+  for (let k = tokens.length; !qualified.length && k >= Math.max(1, tokens.length - 2); k--) {
     const name = tokens.slice(0, k).join(' ');
     const hints = tokens.slice(k);
     const results = await geoSearch(name, hints.length ? 30 : 6, signal);
@@ -127,7 +137,7 @@ export async function searchPlaces(query: string, signal?: AbortSignal): Promise
     if (!fallback.length) fallback = results;
   }
 
-  return fallback.slice(0, 6).map(({ name, latitude, longitude, admin1, country }) => ({
+  return (qualified.length ? qualified : fallback).slice(0, 6).map(({ name, latitude, longitude, admin1, country }) => ({
     name,
     latitude,
     longitude,

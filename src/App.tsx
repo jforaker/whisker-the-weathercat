@@ -126,10 +126,11 @@ export default function App() {
 
   const mood = model && status.kind !== 'error' ? (report?.mood ?? 'cloudy') : 'waiting';
   const updating = status.kind === 'loading' && model !== null;
+  const forecast = status.kind === 'error' ? null : model;
 
   return (
     <div className="app" data-mood={mood}>
-      <div className="shell">
+      <div className={forecast ? 'shell has-forecast' : 'shell'}>
         <header className="top">
           <div className="brand">
             <span className="brand-name">Whisker</span>
@@ -152,14 +153,14 @@ export default function App() {
         )}
 
         <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
-          {model && status.kind !== 'error' && <Now model={model} unit={unit} />}
+          {forecast && <Now model={forecast} unit={unit} />}
 
           <section className="stage" aria-live="polite">
             <div className="bubble">{bubble}</div>
             <Cat pose={pose} />
           </section>
 
-          {model && status.kind !== 'error' && <Hourly model={model} unit={unit} />}
+          {forecast && <Hourly model={forecast} unit={unit} />}
           {!model && status.kind === 'loading' && <div className="skeleton" aria-hidden="true" />}
         </main>
 
@@ -200,8 +201,8 @@ function Now({ model, unit }: { model: WeatherModel; unit: Unit }) {
 function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
   return (
     <section className="hourly" aria-label="Hourly forecast">
-      <h2>Next 24 hours</h2>
-      <ol>
+      <h2 id="hourly-heading">Next 24 hours</h2>
+      <ol tabIndex={0} aria-labelledby="hourly-heading">
         {model.hours.map((h, i) => {
           const { sky, label } = describeCode(h.code);
           const pop = h.pop ?? 0;

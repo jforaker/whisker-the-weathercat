@@ -27,6 +27,20 @@ afterEach(() => {
 });
 
 describe('searchPlaces', () => {
+  it.each(['santa cruz ca', 'santa cruz, ca', 'Santa Cruz California'])(
+    'uses a scoped geocoder query for %j before accepting fuzzy name matches',
+    async (query) => {
+      const santaCruz = { ...minden, name: 'Santa Cruz', admin1: 'California' };
+      const m = mockGeo({
+        'santa cruz, california': [santaCruz],
+        'santa cruz ca': [{ ...mindenDE, name: 'Santa Cruz Cabrália' }],
+      });
+      expect((await searchPlaces(query))[0]).toMatchObject({ name: 'Santa Cruz', admin1: 'California' });
+      expect(queried(m).map((name) => name?.toLowerCase())).toEqual(['santa cruz, california']);
+      expect(new URL(m.mock.calls[0][0]).searchParams.get('countryCode')).toBe('US');
+    },
+  );
+
   it('returns nothing for an empty query without hitting the network', async () => {
     const m = mockGeo({});
     expect(await searchPlaces('  ,. ')).toEqual([]);
@@ -81,7 +95,7 @@ describe('searchPlaces', () => {
     const m = mockGeo({ 'new york': [ny], 'new york ny': [] });
     const res = await searchPlaces('new york ny');
     expect(res[0].name).toBe('New York');
-    expect(queried(m)).toEqual(['new york ny', 'new york']);
+    expect(queried(m)).toEqual(['new york, new york', 'new york ny', 'new york']);
   });
 
   it('falls back to unfiltered name results when no hint matches', async () => {

@@ -417,10 +417,10 @@ function Now({
         </div>
       </div>
       <dl className="now-metrics">
-        <WeatherMetric icon="🌅" label="Sunrise" value={formatSunTime(today.sunrise)} />
-        <WeatherMetric icon="🌇" label="Sunset" value={formatSunTime(today.sunset)} />
-        <WeatherMetric icon="☀️" label="Peak UV" value={today.peakUv?.toFixed(1) ?? '—'} />
-        <WeatherMetric icon="🍃" label="Wind" value={formatWind(current.windKmh, unit)} />
+        <WeatherMetric icon="sunrise" label="Sunrise" value={formatSunTime(today.sunrise)} />
+        <WeatherMetric icon="sunset" label="Sunset" value={formatSunTime(today.sunset)} />
+        <WeatherMetric icon="sun" label="Peak UV" value={today.peakUv?.toFixed(1) ?? '—'} />
+        <WeatherMetric icon="wind" label="Wind" value={formatWind(current.windKmh, unit)} />
       </dl>
     </section>
   );
@@ -437,10 +437,36 @@ function formatWind(kmh: number | null, unit: Unit): string {
   return unit === 'F' ? `${Math.round(kmh / 1.609344)} mph` : `${Math.round(kmh)} km/h`;
 }
 
-function WeatherMetric({ icon, label, value }: { icon: string; label: string; value: string }) {
+type WeatherDetailIcon = 'sunrise' | 'sunset' | 'sun' | 'wind' | 'drop';
+
+function DetailIcon({ kind }: { kind: WeatherDetailIcon }) {
+  return (
+    <svg className="detail-icon" viewBox="0 0 24 24" width={24} height={24} aria-hidden="true"
+      fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      {(kind === 'sunrise' || kind === 'sunset') && (
+        <>
+          <path d="M3 18h18M6 15a6 6 0 0 1 12 0" fill="var(--sun)" />
+          <path d="M12 2v5M9.5 4.5 12 2l2.5 2.5" transform={kind === 'sunset' ? 'rotate(180 12 4.5)' : undefined} />
+          <path d="M4 11l1.5 1M20 11l-1.5 1" />
+        </>
+      )}
+      {kind === 'sun' && (
+        <>
+          <circle cx={12} cy={12} r={5} fill="var(--sun)" />
+          <path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" />
+          <path d="M10 12h.1M14 12h.1M10.5 14q1.5 1.5 3 0" />
+        </>
+      )}
+      {kind === 'wind' && <path d="M3 9h12c3.5 0 3.5-5 0-5-1.3 0-2.2.7-2.5 1.7M2 13h16c3.5 0 3.5 5 0 5-1.3 0-2.2-.7-2.5-1.7M4 17h6" />}
+      {kind === 'drop' && <><path d="M12 3C9 7 6.5 9.8 6.5 13a5.5 5.5 0 0 0 11 0C17.5 9.8 15 7 12 3Z" fill="var(--wet)" /><path d="M9.5 13.5h.1m4.8 0h.1M10.5 16q1.5 1 3 0" /></>}
+    </svg>
+  );
+}
+
+function WeatherMetric({ icon, label, value }: { icon: WeatherDetailIcon; label: string; value: string }) {
   return (
     <div>
-      <span aria-hidden="true">{icon}</span>
+      <DetailIcon kind={icon} />
       <dt>{label}</dt>
       <dd>{value}</dd>
     </div>
@@ -469,12 +495,12 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
               </span>
               <span className="outlook-temps">H {formatTemp(day.maxC, unit)} · L {formatTemp(day.minC, unit)}</span>
               <span className="outlook-stat" title="Precipitation chance">
-                <span aria-hidden="true">💧</span>
+                <DetailIcon kind="drop" />
                 <span className="visually-hidden">Precipitation chance </span>
                 {day.pop === null ? '—' : `${day.pop}%`}
               </span>
               <span className="outlook-stat" title="Max wind">
-                <span aria-hidden="true">🍃</span>
+                <DetailIcon kind="wind" />
                 <span className="visually-hidden">Max wind </span>
                 {formatWind(day.maxWindKmh, unit)}
               </span>

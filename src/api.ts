@@ -37,6 +37,12 @@ export interface RawForecast {
     time: string[];
     temperature_2m_max: number[];
     temperature_2m_min: number[];
+    weather_code?: (number | null)[];
+    precipitation_probability_max?: (number | null)[];
+    sunrise?: (string | null)[];
+    sunset?: (string | null)[];
+    uv_index_max?: (number | null)[];
+    wind_speed_10m_max?: (number | null)[];
   };
 }
 
@@ -162,9 +168,12 @@ export async function fetchForecast(
     current: 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,precipitation',
     hourly:
       'temperature_2m,apparent_temperature,wind_speed_10m,precipitation_probability,precipitation,weather_code,is_day',
-    daily: 'temperature_2m_max,temperature_2m_min',
+    daily: [
+      'temperature_2m_max', 'temperature_2m_min', 'weather_code',
+      'precipitation_probability_max', 'sunrise', 'sunset', 'uv_index_max', 'wind_speed_10m_max',
+    ].join(','),
     timezone: 'auto',
-    forecast_days: '2',
+    forecast_days: '7',
   });
   const data = await getJson<RawForecast>(`${FORECAST_URL}?${params}`, signal);
   if (!data?.current || !data.hourly?.time?.length || !data.daily?.time?.length) {

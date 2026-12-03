@@ -12,6 +12,8 @@ export interface Place {
 
 export interface RawForecast {
   timezone: string;
+  /** The place's offset from UTC, used to work out its local "now" for a cached forecast. */
+  utc_offset_seconds: number;
   current: {
     time: string;
     temperature_2m: number;
@@ -24,6 +26,8 @@ export interface RawForecast {
   hourly: {
     time: string[];
     temperature_2m: number[];
+    apparent_temperature?: number[];
+    wind_speed_10m?: number[];
     precipitation_probability: (number | null)[];
     precipitation: number[];
     weather_code: number[];
@@ -40,6 +44,7 @@ export class RequestError extends Error {}
 
 const GEO_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
+const REVERSE_URL = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response | undefined;
@@ -155,7 +160,8 @@ export async function fetchForecast(
     latitude: latitude.toFixed(4),
     longitude: longitude.toFixed(4),
     current: 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,precipitation',
-    hourly: 'temperature_2m,precipitation_probability,precipitation,weather_code,is_day',
+    hourly:
+      'temperature_2m,apparent_temperature,wind_speed_10m,precipitation_probability,precipitation,weather_code,is_day',
     daily: 'temperature_2m_max,temperature_2m_min',
     timezone: 'auto',
     forecast_days: '2',
@@ -165,4 +171,38 @@ export async function fetchForecast(
     throw new RequestError('The forecast came back incomplete. Try again in a moment.');
   }
   return data;
+}
+
+/**
+ * Name the device's position ("Bristol, England"). Open-Meteo has no reverse
+ * geocoder, so this uses BigDataCloud's free, keyless client-side endpoint.
+ * Resolves to null on any failure: the caller keeps "My location".
+ */
+export async function reverseGeocode(
+  latitude: number,
+  longitude: number,
+  timeoutMs = 5000,
+): Promise<Pick<Place, 'name' | 'admin1' | 'country'> | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const params = new URLSearchParams({
+      latitude: latitude.toFixed(4),
+      longitude: longitude.toFixed(4),
+      localityLanguage: 'en',
+    });
+    const data = await getJson<{
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+      countryName?: string;
+    }>(`${REVERSE_URL}?${params}`, ctrl.signal);
+    const name = (data.city || data.locality || '').trim();
+    if (!name) return null;
+    return { name, admin1: data.principalSubdivision || undefined, country: data.countryName || undefined };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }

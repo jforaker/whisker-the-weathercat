@@ -420,3 +420,80 @@ main.is-updating { opacity: 0.55; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Saved places */
+.saved {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 4px 6px 0;
+  scrollbar-width: none;
+}
+.saved::-webkit-scrollbar { display: none; }
+.saved button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.saved button[aria-current='true'] { background: var(--ink); color: var(--paper); }
+
+.now-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.star {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px -8px 0 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+.star:hover { background: var(--bg-2); }
+
+.notice .link-btn {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Install prompt */
+.install {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 2px dashed var(--ink);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+.install p { margin: 0; flex: 1; }
+.install .retry { margin-top: 0; flex: 0 0 auto; }
+.install .close {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+}
+.inline-icon { vertical-align: -3px; }
+
+@media (display-mode: standalone) {
+  .shell { padding-top: max(20px, env(safe-area-inset-top)); }
+}

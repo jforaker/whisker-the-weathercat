@@ -60,46 +60,80 @@ export function hourOf(localIso: string): number {
   return Number(localIso.slice(11, 13));
 }
 
+/** The place's local wall-clock time as "YYYY-MM-DDTHH:MM", from the forecast's UTC offset. */
+export function placeNow(raw: RawForecast, nowMs = Date.now()): string {
+  return new Date(nowMs + (raw.utc_offset_seconds ?? 0) * 1000).toISOString().slice(0, 16);
+}
+
 /**
  * Normalise Open-Meteo's parallel arrays into something the UI and the
  * report writer can reason about. All times stay as local wall-clock strings
  * so we never have to juggle the browser's time zone against the place's.
+ *
+ * Pass `now` (a local time from placeNow) to replay a cached forecast: when it
+ * is a later hour than the forecast's own "current" reading, the current
+ * conditions come from that hour of the hourly forecast instead. Returns null
+ * when the forecast no longer covers `now`.
  */
-export function buildModel(raw: RawForecast, place: Place): WeatherModel {
+export function buildModel(raw: RawForecast, place: Place, now?: string): WeatherModel | null {
   const c = raw.current;
-  const currentHourKey = c.time.slice(0, 13); // "YYYY-MM-DDTHH"
-  let start = raw.hourly.time.findIndex((t) => t.slice(0, 13) >= currentHourKey);
-  if (start < 0) start = 0;
+  const live = !now || now.slice(0, 13) <= c.time.slice(0, 13);
+  const nowIso = live ? c.time : now;
+  const hourKey = nowIso.slice(0, 13); // "YYYY-MM-DDTHH"
+  const h = raw.hourly;
+
+  let start = h.time.findIndex((t) => t.slice(0, 13) >= hourKey);
+  if (start < 0) {
+    if (!live) return null;
+    start = 0;
+  }
+  if (!live && h.time[start].slice(0, 13) !== hourKey) return null;
 
   const hours: Hour[] = [];
-  for (let i = start; i < raw.hourly.time.length && hours.length < 24; i++) {
+  for (let i = start; i < h.time.length && hours.length < 24; i++) {
     hours.push({
-      time: raw.hourly.time[i],
-      hour: hourOf(raw.hourly.time[i]),
-      tempC: raw.hourly.temperature_2m[i],
-      pop: raw.hourly.precipitation_probability?.[i] ?? null,
-      precipMm: raw.hourly.precipitation?.[i] ?? 0,
-      code: raw.hourly.weather_code[i],
-      isDay: raw.hourly.is_day[i] === 1,
+      time: h.time[i],
+      hour: hourOf(h.time[i]),
+      tempC: h.temperature_2m[i],
+      pop: h.precipitation_probability?.[i] ?? null,
+      precipMm: h.precipitation?.[i] ?? 0,
+      code: h.weather_code[i],
+      isDay: h.is_day[i] === 1,
     });
   }
 
-  const date = c.time.slice(0, 10);
+  const date = nowIso.slice(0, 10);
   let dayIdx = raw.daily.time.indexOf(date);
-  if (dayIdx < 0) dayIdx = 0;
+  if (dayIdx < 0) {
+    if (!live) return null;
+    dayIdx = 0;
+  }
+
+  const current = live
+    ? {
+        time: c.time,
+        hour: hourOf(c.time),
+        tempC: c.temperature_2m,
+        feelsC: c.apparent_temperature,
+        code: c.weather_code,
+        isDay: c.is_day === 1,
+        windKmh: c.wind_speed_10m,
+        precipMm: c.precipitation ?? 0,
+      }
+    : {
+        time: nowIso,
+        hour: hourOf(nowIso),
+        tempC: h.temperature_2m[start],
+        feelsC: h.apparent_temperature?.[start] ?? h.temperature_2m[start],
+        code: h.weather_code[start],
+        isDay: h.is_day[start] === 1,
+        windKmh: h.wind_speed_10m?.[start] ?? c.wind_speed_10m,
+        precipMm: 0,
+      };
 
   return {
     place,
-    current: {
-      time: c.time,
-      hour: hourOf(c.time),
-      tempC: c.temperature_2m,
-      feelsC: c.apparent_temperature,
-      code: c.weather_code,
-      isDay: c.is_day === 1,
-      windKmh: c.wind_speed_10m,
-      precipMm: c.precipitation ?? 0,
-    },
+    current,
     today: {
       date,
       maxC: raw.daily.temperature_2m_max[dayIdx],

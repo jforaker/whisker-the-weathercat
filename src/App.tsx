@@ -1,12 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchForecast, type Place } from './api';
+import { fetchForecast, reverseGeocode, type Place, type RawForecast } from './api';
 import { Cat, type CatPose } from './Cat';
-import { writeReport } from './report';
+import { useInstall } from './pwa';
+import { isWetHour, writeReport } from './report';
 import { placeLabel, SearchBar } from './SearchBar';
 import { SkyIcon } from './SkyIcon';
-import { defaultUnit, loadSaved, save } from './storage';
-import { buildModel, describeCode, formatHour, formatTemp, type Unit, type WeatherModel } from './weather';
-import { isWetHour } from './report';
+import {
+  cacheForecast,
+  defaultUnit,
+  loadCachedForecast,
+  loadSaved,
+  MAX_SAVED,
+  placeKey,
+  save,
+} from './storage';
+import {
+  buildModel,
+  describeCode,
+  formatHour,
+  formatTemp,
+  placeNow,
+  type Unit,
+  type WeatherModel,
+} from './weather';
 
 type Status =
   | { kind: 'idle' }
@@ -14,53 +30,110 @@ type Status =
   | { kind: 'ready' }
   | { kind: 'error'; message: string };
 
+interface LastForecast {
+  key: string;
+  raw: RawForecast;
+  fetchedAt: number;
+}
+
 const STALE_MS = 15 * 60 * 1000;
 const saved = loadSaved();
+
+function formatFetchedAt(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : `${d.toLocaleDateString([], { weekday: 'long' })} ${time}`;
+}
 
 export default function App() {
   const [unit, setUnit] = useState<Unit>(saved.unit ?? defaultUnit());
   const [place, setPlace] = useState<Place | null>(saved.place ?? null);
+  const [places, setPlaces] = useState<Place[]>(saved.places ?? []);
   const [model, setModel] = useState<WeatherModel | null>(null);
   const [status, setStatus] = useState<Status>(saved.place ? { kind: 'loading' } : { kind: 'idle' });
+  const [staleSince, setStaleSince] = useState<number | null>(null);
   const [locating, setLocating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const fetchedAt = useRef(0);
+  const last = useRef<LastForecast | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
+  const appRef = useRef<HTMLDivElement>(null);
   const geoSupported = typeof navigator !== 'undefined' && 'geolocation' in navigator;
+  const { canInstall, install, showIosHint, dismissIosHint } = useInstall();
 
   const load = useCallback(async (p: Place) => {
+    const key = placeKey(p);
     ctrlRef.current?.abort();
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
+
+    // Show the saved forecast straight away (rolled forward to now), then refresh it.
+    if (last.current?.key !== key) {
+      const cached = loadCachedForecast(p);
+      last.current = cached;
+      setModel(cached ? buildModel(cached.raw, p, placeNow(cached.raw)) : null);
+    }
+    setStaleSince(null);
     setStatus({ kind: 'loading' });
+
     try {
       const raw = await fetchForecast(p.latitude, p.longitude, ctrl.signal);
+      const fetchedAt = Date.now();
+      last.current = { key, raw, fetchedAt };
+      cacheForecast(p, raw, fetchedAt);
       setModel(buildModel(raw, p));
-      fetchedAt.current = Date.now();
       setStatus({ kind: 'ready' });
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
-      setStatus({ kind: 'error', message: (err as Error).message || 'Something went wrong.' });
+      const prev = last.current?.key === key ? last.current : null;
+      const fallback = prev ? buildModel(prev.raw, p, placeNow(prev.raw)) : null;
+      if (prev && fallback) {
+        setModel(fallback);
+        setStaleSince(prev.fetchedAt);
+        setStatus({ kind: 'ready' });
+      } else {
+        setModel(null);
+        setStatus({ kind: 'error', message: (err as Error).message || 'Something went wrong.' });
+      }
     }
   }, []);
 
+  // Refetch only when the location changes, not when a place is merely renamed.
+  const currentKey = place ? placeKey(place) : null;
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useEffect(() => {
-    if (place) load(place);
-  }, [place, load]);
+    if (placeRef.current) load(placeRef.current);
+  }, [currentKey, load]);
 
-  // Refresh a stale forecast when the tab comes back into view.
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === 'visible' && place && Date.now() - fetchedAt.current > STALE_MS) load(place);
+    if (place) save({ place });
+  }, [place]);
+  useEffect(() => {
+    save({ places });
+  }, [places]);
+
+  // Refresh when the app comes back into view with an old forecast, or the connection returns.
+  useEffect(() => {
+    const refresh = (force: boolean) => {
+      const p = placeRef.current;
+      if (!p) return;
+      if (force || !last.current || Date.now() - last.current.fetchedAt > STALE_MS) load(p);
     };
+    const onVisible = () => document.visibilityState === 'visible' && refresh(false);
+    const onOnline = () => refresh(true);
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [place, load]);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [load]);
 
   const pick = useCallback((p: Place) => {
     setNotice(null);
     setPlace(p);
-    save({ place: p });
   }, []);
 
   const locate = useCallback(() => {
@@ -70,11 +143,15 @@ export default function App() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        pick({
-          name: 'My location',
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          fromDevice: true,
+        const { latitude, longitude } = pos.coords;
+        const here: Place = { name: 'My location', latitude, longitude, fromDevice: true };
+        const key = placeKey(here);
+        pick(here);
+        reverseGeocode(latitude, longitude).then((named) => {
+          if (!named) return;
+          const rename = (p: Place) => (p.fromDevice && placeKey(p) === key ? { ...p, ...named } : p);
+          setPlace((p) => (p ? rename(p) : p));
+          setPlaces((ps) => ps.map(rename));
         });
       },
       (err) => {
@@ -88,6 +165,17 @@ export default function App() {
       { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60 * 1000 },
     );
   }, [geoSupported, pick]);
+
+  const isSaved = !!place && places.some((p) => placeKey(p) === placeKey(place));
+  const toggleSaved = () => {
+    if (!place) return;
+    const key = placeKey(place);
+    setPlaces((ps) =>
+      ps.some((p) => placeKey(p) === key)
+        ? ps.filter((p) => placeKey(p) !== key)
+        : [place, ...ps].slice(0, MAX_SAVED),
+    );
+  };
 
   const changeUnit = (u: Unit) => {
     setUnit(u);
@@ -124,13 +212,19 @@ export default function App() {
     bubble = report.lines.map((l) => <p key={l}>{l}</p>);
   }
 
-  const mood = model && status.kind !== 'error' ? (report?.mood ?? 'cloudy') : 'waiting';
+  const showForecast = model !== null && place !== null && status.kind !== 'error';
+  const mood = showForecast ? (report?.mood ?? 'cloudy') : 'waiting';
   const updating = status.kind === 'loading' && model !== null;
-  const forecast = status.kind === 'error' ? null : model;
+
+  // Match the phone's status bar to Whisker's mood.
+  useEffect(() => {
+    const bg = appRef.current && getComputedStyle(appRef.current).getPropertyValue('--bg').trim();
+    if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+  }, [mood]);
 
   return (
-    <div className="app" data-mood={mood}>
-      <div className={forecast ? 'shell has-forecast' : 'shell'}>
+    <div className="app" data-mood={mood} ref={appRef}>
+      <div className={showForecast ? 'shell has-forecast' : 'shell'}>
         <header className="top">
           <div className="brand">
             <span className="brand-name">Whisker</span>
@@ -146,43 +240,147 @@ export default function App() {
         </header>
 
         <SearchBar onPick={pick} onLocate={locate} locating={locating} geoSupported={geoSupported} />
+
+        {places.length > 0 && (
+          <nav className="saved" aria-label="Saved places">
+            {places.map((p) => {
+              const active = !!place && placeKey(p) === placeKey(place);
+              return (
+                <button
+                  key={placeKey(p)}
+                  type="button"
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => pick(p)}
+                >
+                  {p.fromDevice && <PinIcon />}
+                  {p.name}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
         {notice && (
           <p className="notice" role="status">
             {notice}
           </p>
         )}
+        {staleSince !== null && (
+          <p className="notice" role="status">
+            {navigator.onLine ? "Couldn't refresh the forecast." : "You're offline."} Showing the forecast from{' '}
+            {formatFetchedAt(staleSince)}.
+            {navigator.onLine && place && (
+              <button type="button" className="link-btn" onClick={() => load(place)}>
+                Try again
+              </button>
+            )}
+          </p>
+        )}
 
         <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
-          {forecast && <Now model={forecast} unit={unit} />}
+          {showForecast && <Now model={model} place={place} unit={unit} saved={isSaved} onToggleSaved={toggleSaved} />}
 
           <section className="stage" aria-live="polite">
             <div className="bubble">{bubble}</div>
             <Cat pose={pose} />
           </section>
 
-          {forecast && <Hourly model={forecast} unit={unit} />}
+          {showForecast && <Hourly model={model} unit={unit} />}
           {!model && status.kind === 'loading' && <div className="skeleton" aria-hidden="true" />}
         </main>
 
+        {canInstall && (
+          <section className="install">
+            <p>Keep Whisker on your home screen. It opens instantly and works offline.</p>
+            <button type="button" className="retry" onClick={install}>
+              Install
+            </button>
+          </section>
+        )}
+        {showIosHint && (
+          <section className="install">
+            <p>
+              To install Whisker, tap <ShareIcon /> <strong>Share</strong>, then <strong>Add to Home Screen</strong>.
+            </p>
+            <button type="button" className="close" aria-label="Dismiss" onClick={dismissIosHint}>
+              ×
+            </button>
+          </section>
+        )}
+
         <footer className="foot">
           Forecast data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).
+          {places.some((p) => p.fromDevice) || place?.fromDevice ? (
+            <> Location names by <a href="https://www.bigdatacloud.com/">BigDataCloud</a>.</>
+          ) : null}
         </footer>
       </div>
     </div>
   );
 }
 
-function Now({ model, unit }: { model: WeatherModel; unit: Unit }) {
-  const { current, today, place } = model;
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={14} height={14} aria-label="Your location">
+      <path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z" fill="currentColor" />
+      <circle cx={12} cy={10} r={2.6} fill="var(--paper)" />
+    </svg>
+  );
+}
+
+function ShareIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" className="inline-icon">
+      <path d="M12 3v12M7.5 7.5L12 3l4.5 4.5" stroke="currentColor" strokeWidth={2} fill="none" strokeLinecap="round" />
+      <path d="M8 11H6v10h12V11h-2" stroke="currentColor" strokeWidth={2} fill="none" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Now({
+  model,
+  place,
+  unit,
+  saved,
+  onToggleSaved,
+}: {
+  model: WeatherModel;
+  place: Place;
+  unit: Unit;
+  saved: boolean;
+  onToggleSaved: () => void;
+}) {
+  const { current, today } = model;
   const { label } = describeCode(current.code);
-  const sub = place.fromDevice
-    ? `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`
-    : placeLabel(place);
+  const named = !place.fromDevice || place.name !== 'My location';
+  const sub = named
+    ? [place.fromDevice ? 'Current location' : null, placeLabel(place)].filter(Boolean).join(' · ')
+    : `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`;
   return (
     <section className="now" aria-label={`Current weather in ${place.name}`}>
-      <div className="now-place">
-        <h1>{place.name}</h1>
-        {sub && <p>{sub}</p>}
+      <div className="now-head">
+        <div className="now-place">
+          <h1>{place.name}</h1>
+          {sub && <p>{sub}</p>}
+        </div>
+        <button
+          type="button"
+          className="star"
+          aria-pressed={saved}
+          aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
+          title={saved ? 'Saved' : 'Save this place'}
+          onClick={onToggleSaved}
+        >
+          <svg viewBox="0 0 24 24" width={22} height={22} aria-hidden="true">
+            <path
+              d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"
+              fill={saved ? 'var(--accent)' : 'none'}
+              stroke="currentColor"
+              strokeWidth={1.8}
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </div>
       <div className="now-main">
         <span className="now-temp">{formatTemp(current.tempC, unit)}</span>

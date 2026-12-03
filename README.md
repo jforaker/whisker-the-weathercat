@@ -11,6 +11,9 @@ Pushes to `main` deploy automatically through `.github/workflows/deploy.yml`. Be
 - **Whisker's report:** template-based, with no AI API. Rain timing is quoted only from hours the hourly data marks as likely wet (≥50% chance or ≥0.3 mm), looking 12 hours ahead. For example: *"Dry for lunch. Bring an umbrella for the trip home — rain from about 4 PM."*
 - **Moods:** sunny (sunglasses), cloudy, rainy (yellow raincoat), cold or snowy (scarf), and night (nightcap). The page palette follows the mood.
 - **Remembers you:** °C/°F choice and last place are kept in `localStorage`. The default unit comes from your locale.
+- **Installable:** add it to your home screen and it opens full screen like an app. In Chrome, Edge or Android, use the **Install** button. On iPhone, Whisker shows how to install from the Share menu.
+- **Works offline:** a service worker (`public/sw.js`) caches the app itself. The last forecast is saved locally and rolls forward to the current hour, with a note saying when it was fetched.
+- **Saved places:** star a place to keep it as a one-tap chip, up to 8. **Use my location** names where you are (for example "Bristol · England") using BigDataCloud's free reverse geocoder. Your coordinates are sent to that service only when you tap the button.
 - **Handles failure:** loading, location denied or unavailable,  failed or incomplete requests (with retry), and searches with no results.
 
 ## Run it
@@ -34,10 +37,14 @@ yarn preview      # serve the production build locally
 | `src/report.ts` | Whisker's templates and mood selection (pure, unit-tested) |
 | `src/Cat.tsx` | The SVG mascot and its expressions |
 | `src/App.tsx`, `src/SearchBar.tsx` | UI and state |
+| `src/storage.ts` | Settings, saved places and the offline forecast cache |
+| `src/pwa.ts`, `public/sw.js`, `public/manifest.webmanifest` | Install prompt and offline support |
+| `scripts/icon.svg`, `scripts/render-icons.cjs` | App icon source; renders `public/icons/*.png` with Playwright |
 
 ## Next up
 
+- 7-day outlook, sunrise and sunset, UV and wind.
 - Opt-in morning briefing at a time the user picks (needs a service worker plus push, or a small backend).
-- More report templates, and a 7-day view.
+- More report templates.
 
 Weather data by Open-Meteo.com, licensed CC BY 4.0.

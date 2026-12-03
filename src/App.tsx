@@ -224,7 +224,7 @@ export default function App() {
 
   return (
     <div className="app" data-mood={mood} ref={appRef}>
-      <div className="shell">
+      <div className={showForecast ? 'shell has-forecast' : 'shell'}>
         <header className="top">
           <div className="brand">
             <span className="brand-name">Whisker</span>
@@ -399,8 +399,8 @@ function Now({
 function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
   return (
     <section className="hourly" aria-label="Hourly forecast">
-      <h2>Next 24 hours</h2>
-      <ol>
+      <h2 id="hourly-heading">Next 24 hours</h2>
+      <ol tabIndex={0} aria-labelledby="hourly-heading">
         {model.hours.map((h, i) => {
           const { sky, label } = describeCode(h.code);
           const pop = h.pop ?? 0;

@@ -16,11 +16,13 @@ Pushes to `main` deploy automatically through `.github/workflows/deploy.yml`. Be
 ## Run it
 
 ```bash
-npm install
-npm run dev       # http://localhost:5173
-npm test          # report-writer unit tests
-npm run build     # type-check + production build in dist/
-npm run preview   # serve the production build locally
+corepack enable   # once per Node installation
+yarn install
+yarn helper       # formatted command guide
+yarn dev          # http://localhost:5173
+yarn test         # run the unit tests
+yarn build        # type-check + production build in dist/
+yarn preview      # serve the production build locally
 ```
 
 ## Where things live

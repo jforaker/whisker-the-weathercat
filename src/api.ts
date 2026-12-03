@@ -47,13 +47,20 @@ const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 const REVERSE_URL = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, { signal });
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-    throw new RequestError('Could not reach the weather service. Check your connection.');
+  let res: Response | undefined;
+  // Retry transient network failures (timeouts, dropped connections) a couple of times.
+  for (let attempt = 0; attempt < 3 && !res; attempt++) {
+    try {
+      res = await fetch(url, { signal });
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
+      if (attempt === 2) {
+        throw new RequestError('Could not reach the weather service. Check your connection.');
+      }
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
   }
+  if (!res) throw new RequestError('Could not reach the weather service. Check your connection.');
   if (!res.ok) {
     throw new RequestError(`The weather service answered with an error (${res.status}).`);
   }
@@ -64,10 +71,68 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
+const US_STATES: Record<string, string> = {
+  al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california',
+  co: 'colorado', ct: 'connecticut', de: 'delaware', fl: 'florida', ga: 'georgia',
+  hi: 'hawaii', id: 'idaho', il: 'illinois', in: 'indiana', ia: 'iowa',
+  ks: 'kansas', ky: 'kentucky', la: 'louisiana', me: 'maine', md: 'maryland',
+  ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', mo: 'missouri',
+  mt: 'montana', ne: 'nebraska', nv: 'nevada', nh: 'new hampshire', nj: 'new jersey',
+  nm: 'new mexico', ny: 'new york', nc: 'north carolina', nd: 'north dakota', oh: 'ohio',
+  ok: 'oklahoma', or: 'oregon', pa: 'pennsylvania', ri: 'rhode island', sc: 'south carolina',
+  sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont',
+  va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
+  dc: 'district of columbia',
+};
+
+interface GeoResult extends Place {
+  country_code?: string;
+  admin2?: string;
+}
+
+async function geoSearch(name: string, count: number, signal?: AbortSignal): Promise<GeoResult[]> {
+  const params = new URLSearchParams({ name, count: String(count), language: 'en', format: 'json' });
+  const data = await getJson<{ results?: GeoResult[] }>(`${GEO_URL}?${params}`, signal);
+  return data.results ?? [];
+}
+
+/** Does the free-text hint (e.g. "nv", "nevada", "united states") describe this result? */
+function matchesHint(r: GeoResult, hint: string): boolean {
+  const h = hint.toLowerCase();
+  const fields = [r.admin1, r.admin2, r.country, r.country_code].map((f) => (f ?? '').toLowerCase());
+  const state = r.country_code === 'US' ? (US_STATES[h] ?? '') : '';
+  return fields.some((f) => f && (f === h || f.includes(h) || (state && f === state)));
+}
+
+/**
+ * Open-Meteo only matches the place name, so "minden nv" finds nothing. Split the
+ * query into a name plus region hints ("nv", "nevada", "uk"…), search the name, and
+ * keep results whose region matches the hints.
+ */
 export async function searchPlaces(query: string, signal?: AbortSignal): Promise<Place[]> {
-  const params = new URLSearchParams({ name: query, count: '6', language: 'en', format: 'json' });
-  const data = await getJson<{ results?: Place[] }>(`${GEO_URL}?${params}`, signal);
-  return (data.results ?? []).map(({ name, latitude, longitude, admin1, country }) => ({
+  const tokens = query.split(/[\s,.]+/).filter(Boolean);
+  if (!tokens.length) return [];
+
+  let fallback: GeoResult[] = [];
+  // Longest name first ("new york ny" -> "new york" + "ny"), then shorter prefixes.
+  for (let k = tokens.length; k >= Math.max(1, tokens.length - 2); k--) {
+    const name = tokens.slice(0, k).join(' ');
+    const hints = tokens.slice(k);
+    const results = await geoSearch(name, hints.length ? 30 : 6, signal);
+    if (!results.length) continue;
+    if (!hints.length) {
+      fallback = fallback.length ? fallback : results;
+      break;
+    }
+    const matched = results.filter((r) => hints.every((h) => matchesHint(r, h)));
+    if (matched.length) {
+      fallback = matched;
+      break;
+    }
+    if (!fallback.length) fallback = results;
+  }
+
+  return fallback.slice(0, 6).map(({ name, latitude, longitude, admin1, country }) => ({
     name,
     latitude,
     longitude,

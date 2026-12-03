@@ -278,7 +278,17 @@ export default function App() {
         )}
 
         <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
-          {showForecast && <Now model={model} place={place} unit={unit} saved={isSaved} onToggleSaved={toggleSaved} />}
+          {showForecast && (
+            <Now
+              model={model}
+              place={place}
+              unit={unit}
+              saved={isSaved}
+              onToggleSaved={toggleSaved}
+              refreshing={updating}
+              onRefresh={() => load(place)}
+            />
+          )}
 
           <section className="stage" aria-live="polite">
             <div className="bubble">{bubble}</div>
@@ -286,6 +296,7 @@ export default function App() {
           </section>
 
           {showForecast && <Hourly model={model} unit={unit} />}
+          {showForecast && model.outlook.length > 0 && <DailyOutlook days={model.outlook} unit={unit} />}
           {!model && status.kind === 'loading' && <div className="skeleton" aria-hidden="true" />}
         </main>
 
@@ -343,12 +354,16 @@ function Now({
   unit,
   saved,
   onToggleSaved,
+  refreshing,
+  onRefresh,
 }: {
   model: WeatherModel;
   place: Place;
   unit: Unit;
   saved: boolean;
   onToggleSaved: () => void;
+  refreshing: boolean;
+  onRefresh: () => void;
 }) {
   const { current, today } = model;
   const { label } = describeCode(current.code);
@@ -363,24 +378,33 @@ function Now({
           <h1>{place.name}</h1>
           {sub && <p>{sub}</p>}
         </div>
-        <button
-          type="button"
-          className="star"
-          aria-pressed={saved}
-          aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
-          title={saved ? 'Saved' : 'Save this place'}
-          onClick={onToggleSaved}
-        >
-          <svg viewBox="0 0 24 24" width={22} height={22} aria-hidden="true">
-            <path
-              d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"
-              fill={saved ? 'var(--accent)' : 'none'}
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+        <div className="now-actions">
+          <button type="button" className="refresh" aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
+            title="Refresh forecast" disabled={refreshing} onClick={onRefresh}>
+            <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" fill="none"
+              stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 4v5h-5m5 0a8 8 0 1 0 .1 5.5" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="star"
+            aria-pressed={saved}
+            aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
+            title={saved ? 'Saved' : 'Save this place'}
+            onClick={onToggleSaved}
+          >
+            <svg viewBox="0 0 24 24" width={22} height={22} aria-hidden="true">
+              <path
+                d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"
+                fill={saved ? 'var(--accent)' : 'none'}
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
       <div className="now-main">
         <span className="now-temp">{formatTemp(current.tempC, unit)}</span>
@@ -392,6 +416,72 @@ function Now({
           <span>Feels like {formatTemp(current.feelsC, unit)}</span>
         </div>
       </div>
+      <dl className="now-metrics">
+        <WeatherMetric icon="🌅" label="Sunrise" value={formatSunTime(today.sunrise)} />
+        <WeatherMetric icon="🌇" label="Sunset" value={formatSunTime(today.sunset)} />
+        <WeatherMetric icon="☀️" label="Peak UV" value={today.peakUv?.toFixed(1) ?? '—'} />
+        <WeatherMetric icon="🍃" label="Wind" value={formatWind(current.windKmh, unit)} />
+      </dl>
+    </section>
+  );
+}
+
+function formatSunTime(time: string | null): string {
+  if (!time) return '—';
+  const [hour, period] = formatHour(Number(time.slice(11, 13))).split(' ');
+  return `${hour}:${time.slice(14, 16)} ${period}`;
+}
+
+function formatWind(kmh: number | null, unit: Unit): string {
+  if (kmh === null || !Number.isFinite(kmh)) return '—';
+  return unit === 'F' ? `${Math.round(kmh / 1.609344)} mph` : `${Math.round(kmh)} km/h`;
+}
+
+function WeatherMetric({ icon, label, value }: { icon: string; label: string; value: string }) {
+  return (
+    <div>
+      <span aria-hidden="true">{icon}</span>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+
+function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Unit }) {
+  return (
+    <section className="outlook" aria-labelledby="outlook-heading">
+      <h2 id="outlook-heading">{days.length === 7 ? '7-day outlook' : 'Daily outlook'}</h2>
+      <ul>
+        {days.map((day, i) => {
+          const condition = day.code === null ? null : describeCode(day.code);
+          return (
+            <li key={day.date}>
+              <time dateTime={day.date}>{i === 0 ? 'Today' : weekday.format(new Date(day.date))}</time>
+              <span className="outlook-sky">
+                {condition && (
+                  <>
+                    <SkyIcon sky={condition.sky} isDay size={24} />
+                    <span className="visually-hidden">{condition.label}</span>
+                  </>
+                )}
+              </span>
+              <span className="outlook-temps">H {formatTemp(day.maxC, unit)} · L {formatTemp(day.minC, unit)}</span>
+              <span className="outlook-stat" title="Precipitation chance">
+                <span aria-hidden="true">💧</span>
+                <span className="visually-hidden">Precipitation chance </span>
+                {day.pop === null ? '—' : `${day.pop}%`}
+              </span>
+              <span className="outlook-stat" title="Max wind">
+                <span aria-hidden="true">🍃</span>
+                <span className="visually-hidden">Max wind </span>
+                {formatWind(day.maxWindKmh, unit)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

@@ -167,3 +167,77 @@ export function writeReport(model: WeatherModel, t: (celsius: number) => string)
 
   return { mood: chooseMood(model), lines };
 }
+
+/**
+ * Whisker's report when time-traveling to a future hour or day.
+ * Anchored to the previewed moment rather than "right now".
+ */
+export function writePreviewReport(
+  model: WeatherModel,
+  t: (celsius: number) => string,
+  whenLabel: string,
+): Report {
+  const { current } = model;
+  const sky = describeCode(current.code).sky;
+  const window = model.hours.slice(0, LOOKAHEAD_HOURS);
+  const hour0 = window[0];
+  const wetNow = (hour0 ? isWetHour(hour0) : false) || current.precipMm > 0 || isWetSky(sky);
+  const lines: string[] = [];
+
+  if (wetNow) {
+    const word = sky === 'snow' ? 'snow' : 'rain';
+    const stop = firstDrySpell(window, 1);
+    if (sky === 'storm') {
+      const clearNote = stop > 0 ? ` Should calm down by ${formatHour(window[stop].hour)}.` : '';
+      lines.push(`Thunder around ${whenLabel} — I'll be under the bed.${clearNote}`);
+    } else if (stop > 0) {
+      lines.push(`${cap(word)} around ${whenLabel}, easing off by ${formatHour(window[stop].hour)}.`);
+    } else if (hour0?.pop !== null && (hour0?.pop ?? 0) >= LIKELY_POP) {
+      lines.push(
+        `${cap(word)} likely at ${whenLabel} (${hour0.pop}% chance). ${word === 'snow' ? 'Boots on.' : 'Hood up.'}`,
+      );
+    } else {
+      lines.push(
+        `${cap(word)} in the forecast at ${whenLabel}. ${word === 'snow' ? 'Mittens recommended.' : 'Bring an umbrella.'}`,
+      );
+    }
+  } else {
+    const soon = window.slice(1, 7);
+    const nextWetIdx = soon.findIndex(isWetHour);
+    if (nextWetIdx >= 0) {
+      const nextWet = soon[nextWetIdx];
+      const word = describeCode(nextWet.code).sky === 'snow' ? 'snow' : 'rain';
+      lines.push(`Dry at ${whenLabel}, though ${word} moves in around ${formatHour(nextWet.hour)}.`);
+    } else if (hour0?.pop !== null && (hour0?.pop ?? 0) >= SLIGHT_POP) {
+      lines.push(`Mostly dry at ${whenLabel}, with a ${hour0.pop}% chance of a passing shower.`);
+    } else if (sky === 'fog') {
+      lines.push(`Foggy at ${whenLabel}. I can't see my own tail.`);
+    } else if (!current.isDay && sky === 'clear') {
+      lines.push(`Clear and dry at ${whenLabel}. Good for stargazing, better for napping.`);
+    } else if (!current.isDay) {
+      lines.push(`Dry and quiet at ${whenLabel}. Nightcap weather.`);
+    } else if (sky === 'clear') {
+      lines.push(`Sunny and dry at ${whenLabel}. Peak sunbeam conditions.`);
+    } else if (sky === 'partly') {
+      lines.push(`Dry with sun and clouds at ${whenLabel}.`);
+    } else {
+      lines.push(`Dry under grey skies at ${whenLabel}. Leave the umbrella.`);
+    }
+  }
+
+  const feelsDiff = Math.abs(Math.round(current.feelsC) - Math.round(current.tempC)) >= 2;
+  const tempNote = feelsDiff ? `${t(current.tempC)}, feeling like ${t(current.feelsC)}` : t(current.tempC);
+
+  let detail: string;
+  if (current.windKmh >= 40) detail = `${tempNote} and blustery — hold on to your hat (and your cat).`;
+  else if (current.feelsC <= 0) detail = `${tempNote}. Scarf on, radiator claimed.`;
+  else if (current.feelsC <= 8) detail = `Chilly at ${tempNote}. Layers, please.`;
+  else if (current.tempC >= 30) detail = `A hot ${tempNote}. I'll be in the shade.`;
+  else if (!current.isDay) detail = `Settling around ${tempNote} — cozy indoors.`;
+  else if (wetNow) detail = `Around ${tempNote}. ${sky === 'snow' ? 'Bundle up.' : 'Keep those paws dry.'}`;
+  else if (sky === 'clear' || sky === 'partly') detail = `A comfortable ${tempNote} — prime windowsill weather.`;
+  else detail = `Around ${tempNote} — a fine hour for a long nap.`;
+  lines.push(detail);
+
+  return { mood: chooseMood(model), lines };
+}

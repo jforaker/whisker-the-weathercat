@@ -39,7 +39,7 @@ export interface Hour {
   isDay: boolean;
 }
 
-interface Day {
+export interface Day {
   date: string;
   maxC: number;
   minC: number;
@@ -104,15 +104,7 @@ export function buildModel(raw: RawForecast, place: Place, now?: string): Weathe
 
   const hours: Hour[] = [];
   for (let i = start; i < h.time.length && hours.length < 24; i++) {
-    hours.push({
-      time: h.time[i],
-      hour: hourOf(h.time[i]),
-      tempC: h.temperature_2m[i],
-      pop: h.precipitation_probability?.[i] ?? null,
-      precipMm: h.precipitation?.[i] ?? 0,
-      code: h.weather_code[i],
-      isDay: h.is_day[i] === 1,
-    });
+    hours.push(readHour(h, i));
   }
 
   const date = nowIso.slice(0, 10);
@@ -141,7 +133,7 @@ export function buildModel(raw: RawForecast, place: Place, now?: string): Weathe
         code: h.weather_code[start],
         isDay: h.is_day[start] === 1,
         windKmh: h.wind_speed_10m?.[start] ?? c.wind_speed_10m,
-        precipMm: 0,
+        precipMm: h.precipitation?.[start] ?? 0,
       };
 
   const daily = raw.daily;
@@ -183,4 +175,75 @@ export function formatTemp(celsius: number, unit: Unit): string {
 export function formatHour(hour: number): string {
   const h = hour % 12 === 0 ? 12 : hour % 12;
   return `${h} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+function readHour(h: RawForecast['hourly'], i: number): Hour {
+  return {
+    time: h.time[i],
+    hour: hourOf(h.time[i]),
+    tempC: h.temperature_2m[i],
+    pop: h.precipitation_probability?.[i] ?? null,
+    precipMm: h.precipitation?.[i] ?? 0,
+    code: h.weather_code[i],
+    isDay: h.is_day[i] === 1,
+  };
+}
+
+/** All hourly entries belonging to a specific local calendar date ("YYYY-MM-DD"). */
+export function hoursForDate(raw: RawForecast, date: string): Hour[] {
+  const h = raw.hourly;
+  const out: Hour[] = [];
+  for (let i = 0; i < h.time.length; i++) {
+    if (h.time[i].slice(0, 10) === date) out.push(readHour(h, i));
+  }
+  return out;
+}
+
+/**
+ * Pick a representative landing hour when the user taps a future day in the 7-day
+ * outlook. For wet days, jump straight to a wet daytime hour so Whisker's pose
+ * matches the day's icon; otherwise land in early afternoon (2 PM / 12 PM).
+ */
+export function pickDefaultHourForDate(raw: RawForecast, date: string, dayCode: number | null): string | null {
+  const hours = hoursForDate(raw, date);
+  if (hours.length === 0) return null;
+
+  if (dayCode !== null && isWetSky(describeCode(dayCode).sky)) {
+    const wetDaytime = hours.find(
+      (h) =>
+        h.hour >= 8 &&
+        h.hour <= 20 &&
+        ((h.pop ?? 0) >= 50 || h.precipMm >= 0.3 || isWetSky(describeCode(h.code).sky)),
+    );
+    if (wetDaytime) return wetDaytime.time;
+
+    let wettest: Hour | null = null;
+    for (const h of hours) {
+      if ((h.pop ?? 0) > (wettest?.pop ?? 0) || h.precipMm > (wettest?.precipMm ?? 0)) {
+        wettest = h;
+      }
+    }
+    if (wettest && ((wettest.pop ?? 0) > 0 || wettest.precipMm > 0)) return wettest.time;
+  }
+
+  return (
+    hours.find((h) => h.hour === 14)?.time ??
+    hours.find((h) => h.hour === 12)?.time ??
+    hours[Math.floor(hours.length / 2)].time
+  );
+}
+
+const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const longWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
+
+/** Human label for a YYYY-MM-DD date relative to the place's local today. */
+export function formatDayLabel(date: string, todayDate: string, style: 'short' | 'long' = 'short'): string {
+  if (date === todayDate) return 'Today';
+  const targetMs = Date.parse(`${date}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayDate}T00:00:00Z`);
+  if (Number.isFinite(targetMs) && Number.isFinite(todayMs) && Math.round((targetMs - todayMs) / 86_400_000) === 1) {
+    return 'Tomorrow';
+  }
+  const d = new Date(`${date}T00:00:00Z`);
+  return (style === 'long' ? longWeekday : shortWeekday).format(d);
 }

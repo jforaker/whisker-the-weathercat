@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchForecast, reverseGeocode, type Place, type RawForecast } from './api';
 import { Cat, type CatPose } from './Cat';
 import { useInstall } from './pwa';
-import { isWetHour, writeReport } from './report';
+import { isWetHour, writePreviewReport, writeReport } from './report';
 import { placeLabel, SearchBar } from './SearchBar';
 import { SkyIcon } from './SkyIcon';
 import {
@@ -17,9 +17,14 @@ import {
 import {
   buildModel,
   describeCode,
+  formatDayLabel,
   formatHour,
   formatTemp,
+  hoursForDate,
+  pickDefaultHourForDate,
   placeNow,
+  type Day,
+  type Hour,
   type Unit,
   type WeatherModel,
 } from './weather';
@@ -52,6 +57,9 @@ export default function App() {
   const [place, setPlace] = useState<Place | null>(saved.place ?? null);
   const [places, setPlaces] = useState<Place[]>(saved.places ?? []);
   const [model, setModel] = useState<WeatherModel | null>(null);
+  const [rawForecast, setRawForecast] = useState<RawForecast | null>(null);
+  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(saved.place ? { kind: 'loading' } : { kind: 'idle' });
   const [staleSince, setStaleSince] = useState<number | null>(null);
   const [locating, setLocating] = useState(false);
@@ -68,10 +76,14 @@ export default function App() {
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
 
+    setSelectedTime(null);
+    setSelectedDay(null);
+
     // Show the saved forecast straight away (rolled forward to now), then refresh it.
     if (last.current?.key !== key) {
       const cached = loadCachedForecast(p);
       last.current = cached;
+      setRawForecast(cached?.raw ?? null);
       setModel(cached ? buildModel(cached.raw, p, placeNow(cached.raw)) : null);
     }
     setStaleSince(null);
@@ -82,6 +94,7 @@ export default function App() {
       const fetchedAt = Date.now();
       last.current = { key, raw, fetchedAt };
       cacheForecast(p, raw, fetchedAt);
+      setRawForecast(raw);
       setModel(buildModel(raw, p));
       setStatus({ kind: 'ready' });
     } catch (err) {
@@ -89,10 +102,12 @@ export default function App() {
       const prev = last.current?.key === key ? last.current : null;
       const fallback = prev ? buildModel(prev.raw, p, placeNow(prev.raw)) : null;
       if (prev && fallback) {
+        setRawForecast(prev.raw);
         setModel(fallback);
         setStaleSince(prev.fetchedAt);
         setStatus({ kind: 'ready' });
       } else {
+        setRawForecast(null);
         setModel(null);
         setStatus({ kind: 'error', message: (err as Error).message || 'Something went wrong.' });
       }
@@ -183,7 +198,102 @@ export default function App() {
   };
 
   const t = useCallback((c: number) => formatTemp(c, unit), [unit]);
-  const report = useMemo(() => (model ? writeReport(model, t) : null), [model, t]);
+
+  const previewModel = useMemo(() => {
+    if (!selectedTime || !rawForecast || !place) return null;
+    return buildModel(rawForecast, place, selectedTime);
+  }, [selectedTime, rawForecast, place]);
+
+  const isTimeTraveling = previewModel !== null;
+  const activeModel = previewModel ?? model;
+
+  const resetTimeTravel = useCallback(() => {
+    setSelectedTime(null);
+    setSelectedDay(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isTimeTraveling) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') resetTimeTravel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isTimeTraveling, resetTimeTravel]);
+
+  const stripHours = useMemo(() => {
+    if (!model) return [];
+    if (selectedDay && rawForecast) {
+      const dayHrs = hoursForDate(rawForecast, selectedDay);
+      if (dayHrs.length > 0) return dayHrs;
+    }
+    return model.hours;
+  }, [model, selectedDay, rawForecast]);
+
+  const activeHourIdx = useMemo(() => {
+    if (stripHours.length === 0 || !selectedTime) return 0;
+    const idx = stripHours.findIndex((h) => h.time === selectedTime);
+    return idx >= 0 ? idx : 0;
+  }, [stripHours, selectedTime]);
+
+  const previewMeta = useMemo(() => {
+    if (!previewModel || !model) return null;
+    const previewDate = previewModel.current.time.slice(0, 10);
+    const sameDay = previewDate === model.today.date;
+    const hourText = formatHour(previewModel.current.hour);
+    const dayShort = formatDayLabel(previewDate, model.today.date, 'short');
+    const dayLong = formatDayLabel(previewDate, model.today.date, 'long');
+    const whenForReport = sameDay
+      ? hourText
+      : dayShort === 'Tomorrow'
+        ? `${hourText} tomorrow`
+        : `${hourText} ${dayLong}`;
+    const badge = sameDay ? `Today, ${hourText}` : `${dayShort}, ${hourText}`;
+    return { whenForReport, badge, previewDate, sameDay, dayLong };
+  }, [previewModel, model]);
+
+  const report = useMemo(() => {
+    if (!activeModel) return null;
+    if (previewMeta) return writePreviewReport(activeModel, t, previewMeta.whenForReport);
+    return writeReport(activeModel, t);
+  }, [activeModel, previewMeta, t]);
+
+  const selectHourAt = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(idx, stripHours.length - 1));
+      const hour = stripHours[clamped];
+      if (!hour) return;
+      if (!selectedDay && clamped === 0) {
+        resetTimeTravel();
+      } else {
+        setSelectedTime(hour.time);
+      }
+    },
+    [stripHours, selectedDay, resetTimeTravel],
+  );
+
+  const selectDay = useCallback(
+    (day: Day, idx: number) => {
+      if (idx === 0 || selectedDay === day.date) {
+        resetTimeTravel();
+        return;
+      }
+      if (!rawForecast) return;
+      const landing = pickDefaultHourForDate(rawForecast, day.date, day.code);
+      if (!landing) return;
+      setSelectedDay(day.date);
+      setSelectedTime(landing);
+    },
+    [rawForecast, selectedDay, resetTimeTravel],
+  );
+
+  const canSelectDay = useCallback(
+    (day: Day, idx: number) => {
+      if (idx === 0) return true;
+      return !!rawForecast && hoursForDate(rawForecast, day.date).length > 0;
+    },
+    [rawForecast],
+  );
 
   let pose: CatPose = 'waiting';
   let bubble: React.ReactNode;
@@ -205,14 +315,14 @@ export default function App() {
         Hi, I'm <strong>Whisker</strong>. Tell me where you are and I'll tell you whether you need an umbrella.
       </p>
     );
-  } else if (!model) {
+  } else if (!activeModel) {
     bubble = <p>Sniffing the air…</p>;
   } else if (report) {
     pose = report.mood;
     bubble = report.lines.map((l) => <p key={l}>{l}</p>);
   }
 
-  const showForecast = model !== null && place !== null && status.kind !== 'error';
+  const showForecast = model !== null && activeModel !== null && place !== null && status.kind !== 'error';
   const mood = showForecast ? (report?.mood ?? 'cloudy') : 'waiting';
   const updating = status.kind === 'loading' && model !== null;
 
@@ -222,8 +332,11 @@ export default function App() {
     if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
   }, [mood]);
 
+  const selectedDayTitle =
+    selectedDay && model ? `${formatDayLabel(selectedDay, model.today.date, 'long')} · hour by hour` : 'Hour by hour';
+
   return (
-    <div className="app" data-mood={mood} ref={appRef}>
+    <div className="app" data-mood={mood} data-preview={isTimeTraveling ? 'true' : undefined} ref={appRef}>
       <div className={showForecast ? 'shell has-forecast' : 'shell'}>
         <header className="top">
           <div className="brand">
@@ -285,31 +398,61 @@ export default function App() {
         )}
 
         <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
-          {showForecast && (
-            <Now
-              model={model}
-              place={place}
-              unit={unit}
-              refreshing={updating}
-              onRefresh={() => load(place)}
-            />
-          )}
-
-          <section className="stage" aria-live="polite">
+          <section className={isTimeTraveling ? 'stage is-preview' : 'stage'} aria-live="polite">
             <div className="stage-copy">
               {showForecast && (
-                <span className="stage-eyebrow">
-                  <CatMarkIcon size={13} />
-                  <span>Whisker&rsquo;s report</span>
-                </span>
+                <div className="stage-head">
+                  <span className="stage-eyebrow">
+                    {isTimeTraveling ? <TimeTravelIcon size={13} /> : <CatMarkIcon size={13} />}
+                    <span>{previewMeta ? `Time-travel · ${previewMeta.badge}` : "Whisker\u2019s report"}</span>
+                  </span>
+                  {isTimeTraveling && (
+                    <button type="button" className="back-now stage-back" onClick={resetTimeTravel}>
+                      <ReturnIcon />
+                      <span>Back to now</span>
+                    </button>
+                  )}
+                </div>
               )}
               <div className="bubble">{bubble}</div>
             </div>
             <Cat pose={pose} />
           </section>
 
-          {showForecast && <Hourly model={model} unit={unit} />}
-          {showForecast && model.outlook.length > 0 && <DailyOutlook days={model.outlook} unit={unit} />}
+          {showForecast && (
+            <Now
+              model={activeModel}
+              place={place}
+              unit={unit}
+              refreshing={updating}
+              onRefresh={() => load(place)}
+              previewLabel={previewMeta?.badge ?? null}
+              onResetPreview={resetTimeTravel}
+            />
+          )}
+
+          {showForecast && (
+            <Hourly
+              hours={stripHours}
+              todayDate={model.today.date}
+              title={selectedDayTitle}
+              isRolling={!selectedDay}
+              activeIndex={activeHourIdx}
+              isTimeTraveling={isTimeTraveling}
+              unit={unit}
+              onSelectIndex={selectHourAt}
+              onReset={resetTimeTravel}
+            />
+          )}
+          {showForecast && model.outlook.length > 0 && (
+            <DailyOutlook
+              days={model.outlook}
+              unit={unit}
+              selectedDate={selectedDay}
+              canSelect={canSelectDay}
+              onSelectDay={selectDay}
+            />
+          )}
           {!model && status.kind === 'loading' && <div className="skeleton" aria-hidden="true" />}
         </main>
 
@@ -365,6 +508,25 @@ function ClockIcon() {
     <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
       <circle cx={12} cy={12} r={9} />
       <path d="M12 7v5l3.2 2" />
+    </svg>
+  );
+}
+
+function TimeTravelIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function ReturnIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={13} height={13} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 14L4 9l5-5" />
+      <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
     </svg>
   );
 }
@@ -448,43 +610,69 @@ function Now({
   unit,
   refreshing,
   onRefresh,
+  previewLabel,
+  onResetPreview,
 }: {
   model: WeatherModel;
   place: Place;
   unit: Unit;
   refreshing: boolean;
   onRefresh: () => void;
+  previewLabel: string | null;
+  onResetPreview: () => void;
 }) {
-  const { current, today } = model;
+  const { current, today, hours } = model;
   const { label, sky } = describeCode(current.code);
+  const pop = hours[0]?.pop ?? null;
+  const isPreview = previewLabel !== null;
+
   return (
-    <section className="now" aria-label={`Current weather in ${place.name}`}>
+    <section
+      className={isPreview ? 'now is-preview' : 'now'}
+      aria-label={isPreview ? `Preview weather in ${place.name} for ${previewLabel}` : `Current weather in ${place.name}`}
+    >
       <div className="now-head">
-        <span className="now-eyebrow">Right now</span>
+        <span className={isPreview ? 'now-eyebrow is-preview' : 'now-eyebrow'}>
+          {isPreview ? (
+            <>
+              <TimeTravelIcon size={13} />
+              <span>Preview · {previewLabel}</span>
+            </>
+          ) : (
+            'Right now'
+          )}
+        </span>
         <div className="now-actions">
-          <button
-            type="button"
-            className="refresh"
-            aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
-            title="Refresh forecast"
-            disabled={refreshing}
-            onClick={onRefresh}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width={18}
-              height={18}
-              aria-hidden="true"
-              className={refreshing ? 'spin' : undefined}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          {isPreview ? (
+            <button type="button" className="back-now" onClick={onResetPreview}>
+              <ReturnIcon />
+              <span>Back to now</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="refresh"
+              aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
+              title="Refresh forecast"
+              disabled={refreshing}
+              onClick={onRefresh}
             >
-              <path d="M20 4v5h-5m5 0a8 8 0 1 0 .1 5.5" />
-            </svg>
-          </button>
+              <svg
+                viewBox="0 0 24 24"
+                width={18}
+                height={18}
+                aria-hidden="true"
+                className={refreshing ? 'spin' : undefined}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M20 4v5h-5m5 0a8 8 0 1 0 .1 5.5" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
       <div className="now-main">
@@ -499,7 +687,10 @@ function Now({
           <span>
             High <strong>{formatTemp(today.maxC, unit)}</strong> · Low <strong>{formatTemp(today.minC, unit)}</strong>
           </span>
-          <span className="now-feels">Feels like {formatTemp(current.feelsC, unit)}</span>
+          <span className="now-feels">
+            Feels like {formatTemp(current.feelsC, unit)}
+            {isPreview && pop !== null ? ` · ${pop}% rain` : ''}
+          </span>
         </span>
       </div>
       <dl className="now-metrics">
@@ -561,7 +752,19 @@ function WeatherMetric({ icon, label, value }: { icon: WeatherDetailIcon; label:
 
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
 
-function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Unit }) {
+function DailyOutlook({
+  days,
+  unit,
+  selectedDate,
+  canSelect,
+  onSelectDay,
+}: {
+  days: WeatherModel['outlook'];
+  unit: Unit;
+  selectedDate: string | null;
+  canSelect: (day: Day, idx: number) => boolean;
+  onSelectDay: (day: Day, idx: number) => void;
+}) {
   const weekMin = Math.min(...days.map((d) => d.minC));
   const weekMax = Math.max(...days.map((d) => d.maxC));
   const span = Math.max(weekMax - weekMin, 1);
@@ -573,16 +776,19 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
           <CalendarIcon />
           <span>{days.length === 7 ? '7-day outlook' : 'Daily outlook'}</span>
         </h2>
-        <span className="section-meta">Daily forecast</span>
+        <span className="section-meta">Tap a day to time-travel</span>
       </div>
       <ul>
         {days.map((day, i) => {
           const condition = day.code === null ? null : describeCode(day.code);
           const leftPct = ((day.minC - weekMin) / span) * 100;
           const widthPct = Math.max(((day.maxC - day.minC) / span) * 100, 10);
-          return (
-            <li key={day.date}>
-              <time dateTime={day.date}>{i === 0 ? 'Today' : weekday.format(new Date(day.date))}</time>
+          const selectable = canSelect(day, i);
+          const isSelected = selectedDate ? day.date === selectedDate : i === 0;
+          const label = i === 0 ? 'Today' : weekday.format(new Date(`${day.date}T00:00:00Z`));
+          const rowContent = (
+            <>
+              <time dateTime={day.date}>{label}</time>
               <span className="outlook-sky">
                 {condition && (
                   <>
@@ -611,6 +817,28 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
                 </span>
                 <span className="range-hi">{formatTemp(day.maxC, unit)}</span>
               </span>
+            </>
+          );
+
+          return (
+            <li key={day.date} className={isSelected && selectedDate ? 'is-selected' : undefined}>
+              {selectable ? (
+                <button
+                  type="button"
+                  className="outlook-btn"
+                  aria-pressed={isSelected}
+                  aria-label={
+                    i === 0
+                      ? 'Today — return to live forecast'
+                      : `Time-travel to ${label}, high ${formatTemp(day.maxC, unit)}, low ${formatTemp(day.minC, unit)}`
+                  }
+                  onClick={() => onSelectDay(day, i)}
+                >
+                  {rowContent}
+                </button>
+              ) : (
+                <div className="outlook-row">{rowContent}</div>
+              )}
             </li>
           );
         })}
@@ -619,10 +847,31 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
   );
 }
 
-function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
+function Hourly({
+  hours,
+  todayDate,
+  title,
+  isRolling,
+  activeIndex,
+  isTimeTraveling,
+  unit,
+  onSelectIndex,
+  onReset,
+}: {
+  hours: Hour[];
+  todayDate: string;
+  title: string;
+  isRolling: boolean;
+  activeIndex: number;
+  isTimeTraveling: boolean;
+  unit: Unit;
+  onSelectIndex: (idx: number) => void;
+  onReset: () => void;
+}) {
   const listRef = useRef<HTMLOListElement>(null);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(true);
+  const lastStripRef = useRef<Hour[]>(hours);
 
   const syncScroll = useCallback(() => {
     const el = listRef.current;
@@ -634,11 +883,25 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    el.scrollLeft = 0;
+    const stripChanged = lastStripRef.current !== hours;
+    lastStripRef.current = hours;
+    if (stripChanged && activeIndex === 0) {
+      el.scrollLeft = 0;
+    }
     syncScroll();
     window.addEventListener('resize', syncScroll);
     return () => window.removeEventListener('resize', syncScroll);
-  }, [model.hours, syncScroll]);
+  }, [hours, activeIndex, syncScroll]);
+
+  // Smoothly keep the time-traveled hour centered inside the horizontal strip without scrolling the page.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || (!isTimeTraveling && activeIndex === 0)) return;
+    const item = el.children[activeIndex] as HTMLElement | undefined;
+    if (!item) return;
+    const targetLeft = item.offsetLeft - (el.clientWidth - item.clientWidth) / 2;
+    el.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [activeIndex, isTimeTraveling, hours]);
 
   const scrollByPage = (dir: -1 | 1) => {
     const el = listRef.current;
@@ -651,10 +914,17 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
       <div className="section-head">
         <h2 id="hourly-heading">
           <ClockIcon />
-          <span>Hour by hour</span>
+          <span>{title}</span>
         </h2>
         <div className="section-meta-group">
-          <span className="section-meta">Next {model.hours.length} hours</span>
+          {isTimeTraveling ? (
+            <button type="button" className="back-now" onClick={onReset}>
+              <ReturnIcon />
+              <span>Back to now</span>
+            </button>
+          ) : (
+            <span className="section-meta">Next {hours.length} hours</span>
+          )}
           <div className="hourly-nav">
             <button
               type="button"
@@ -679,22 +949,44 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
           </div>
         </div>
       </div>
+
       <ol ref={listRef} tabIndex={0} aria-labelledby="hourly-heading" onScroll={syncScroll}>
-        {model.hours.map((h, i) => {
+        {hours.map((h, i) => {
           const { sky, label } = describeCode(h.code);
           const pop = h.pop ?? 0;
+          const isNowTile = isRolling && i === 0;
+          const isSelected = isTimeTraveling ? i === activeIndex : isNowTile;
+          const showDayTag = isRolling && i > 0 && h.hour === 0;
+          const dayTag = showDayTag ? formatDayLabel(h.time.slice(0, 10), todayDate, 'short') : null;
+          const tileLabel = isNowTile ? 'Now' : formatHour(h.hour);
+          const classes = [
+            isWetHour(h) ? 'wet' : '',
+            isNowTile ? 'is-now' : '',
+            isSelected ? 'is-selected' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
           return (
-            <li key={h.time} className={isWetHour(h) ? 'wet' : ''}>
-              <span className="h-time">{i === 0 ? 'Now' : formatHour(h.hour)}</span>
-              <SkyIcon sky={sky} isDay={h.isDay} />
-              <span className="visually-hidden">{label}</span>
-              <span className="h-temp">{formatTemp(h.tempC, unit)}</span>
-              <span className="h-pop" title="Chance of precipitation">
-                <span className="h-bar-track">
-                  <span className="h-bar" style={{ height: `${Math.max(pop, 4)}%` }} />
+            <li key={h.time} className={classes || undefined}>
+              <button
+                type="button"
+                className="h-btn"
+                aria-pressed={isSelected}
+                aria-label={`${tileLabel}${dayTag ? ` (${dayTag})` : ''}, ${label}, ${formatTemp(h.tempC, unit)}${h.pop !== null ? `, ${pop}% chance of precipitation` : ''}`}
+                onClick={() => onSelectIndex(i)}
+              >
+                {dayTag && <span className="h-day">{dayTag === 'Tomorrow' ? 'Tom' : dayTag}</span>}
+                <span className="h-time">{tileLabel}</span>
+                <SkyIcon sky={sky} isDay={h.isDay} />
+                <span className="h-temp">{formatTemp(h.tempC, unit)}</span>
+                <span className="h-pop" title="Chance of precipitation">
+                  <span className="h-bar-track">
+                    <span className="h-bar" style={{ height: `${Math.max(pop, 4)}%` }} />
+                  </span>
+                  <span className="h-pct">{h.pop === null ? '–' : `${pop}% rain`}</span>
                 </span>
-                <span className="h-pct">{h.pop === null ? '–' : `${pop}% rain`}</span>
-              </span>
+              </button>
             </li>
           );
         })}

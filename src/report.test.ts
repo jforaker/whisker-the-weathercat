@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { RawForecast } from './api';
-import { writeReport, rainLine, chooseMood } from './report';
-import { buildModel, formatHour, placeNow, toUnit } from './weather';
+import { writePreviewReport, writeReport, rainLine, chooseMood } from './report';
+import {
+  buildModel,
+  formatDayLabel,
+  formatHour,
+  hoursForDate,
+  pickDefaultHourForDate,
+  placeNow,
+  toUnit,
+} from './weather';
 
 const place = { name: 'Testville', latitude: 1, longitude: 2 };
 const build = (raw: RawForecast) => buildModel(raw, place)!;
@@ -215,5 +223,71 @@ describe('replaying a cached forecast', () => {
   it('works out the place-local time from the UTC offset', () => {
     const r = { ...raw, utc_offset_seconds: -5 * 3600 };
     expect(placeNow(r, Date.UTC(2026, 11, 1, 14, 30))).toBe('2026-12-01T09:30');
+  });
+
+  it('preserves hourly precipitation when time-traveling to a wet hour', () => {
+    const wetRaw = forecast({ nowHour: 9, precip: { 16: 2.4 }, codes: { 16: 63 } });
+    const m = buildModel(wetRaw, place, '2026-12-01T16:00')!;
+    expect(m.current.precipMm).toBe(2.4);
+    expect(chooseMood(m)).toBe('rainy');
+  });
+});
+
+describe('time-travel helpers and preview reports', () => {
+  it('extracts all 24 hours for a given date', () => {
+    const raw = forecast({ nowHour: 9 });
+    const day2 = hoursForDate(raw, '2026-12-02');
+    expect(day2).toHaveLength(24);
+    expect(day2[0].time).toBe('2026-12-02T00:00');
+    expect(day2[23].time).toBe('2026-12-02T23:00');
+    expect(hoursForDate(raw, '2026-12-09')).toEqual([]);
+  });
+
+  it('picks a representative landing hour for future days', () => {
+    const dryRaw = forecast({ nowHour: 9 });
+    expect(pickDefaultHourForDate(dryRaw, '2026-12-02', 0)).toBe('2026-12-02T14:00');
+
+    // Day 2 index 24+11 = 35 is 11 AM tomorrow.
+    const wetRaw = forecast({ nowHour: 9, pop: { 35: 80 }, codes: { 35: 63 } });
+    expect(pickDefaultHourForDate(wetRaw, '2026-12-02', 63)).toBe('2026-12-02T11:00');
+  });
+
+  it('formats day labels relative to today', () => {
+    expect(formatDayLabel('2026-12-01', '2026-12-01')).toBe('Today');
+    expect(formatDayLabel('2026-12-02', '2026-12-01')).toBe('Tomorrow');
+    expect(formatDayLabel('2026-12-03', '2026-12-01', 'long')).toBe('Thursday');
+  });
+
+  it('writes a wet preview report with clearing time and raincoat mood', () => {
+    const raw = forecast({ nowHour: 9, pop: { 17: 80, 18: 75 }, codes: { 17: 63, 18: 61 } });
+    const preview = buildModel(raw, place, '2026-12-01T17:00')!;
+    const r = writePreviewReport(preview, t, '5 PM');
+    expect(r.mood).toBe('rainy');
+    expect(r.lines[0]).toMatch(/Rain around 5 PM, easing off by 7 PM/);
+    expect(r.lines[1]).toContain('15°');
+  });
+
+  it('warns when rain is approaching shortly after a dry previewed hour', () => {
+    const raw = forecast({ nowHour: 9, pop: { 16: 85 }, codes: { 14: 0, 16: 63 } });
+    const preview = buildModel(raw, place, '2026-12-01T14:00')!;
+    const r = writePreviewReport(preview, t, '2 PM');
+    expect(r.mood).toBe('sunny');
+    expect(r.lines[0]).toBe('Dry at 2 PM, though rain moves in around 4 PM.');
+  });
+
+  it('switches to nightcap mood and stargazing copy for clear nighttime hours', () => {
+    const raw = forecast({ nowHour: 12, codes: { 22: 0 }, temp: 14 });
+    const preview = buildModel(raw, place, '2026-12-01T22:00')!;
+    const r = writePreviewReport(preview, t, '10 PM');
+    expect(r.mood).toBe('night');
+    expect(r.lines[0]).toMatch(/Clear and dry at 10 PM/);
+  });
+
+  it('mentions feels-like when it diverges from actual temperature', () => {
+    const raw = forecast({ nowHour: 9, codes: { 15: 3 }, temp: 12 });
+    raw.hourly.apparent_temperature = raw.hourly.time.map(() => 7);
+    const preview = buildModel(raw, place, '2026-12-01T15:00')!;
+    const r = writePreviewReport(preview, t, '3 PM');
+    expect(r.lines[1]).toContain('12°, feeling like 7°');
   });
 });

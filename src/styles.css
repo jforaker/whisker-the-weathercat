@@ -206,6 +206,20 @@ button:focus-visible, input:focus-visible, a:focus-visible, .hourly ol:focus-vis
 .locate:active, .retry:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--ink); }
 .locate:disabled { opacity: 0.75; cursor: progress; }
 @media (max-width: 420px) { .locate { flex: 1 1 100%; justify-content: center; } }
+.has-forecast .search-row { flex-wrap: nowrap; }
+.has-forecast .locate {
+  flex: 0 0 48px;
+  width: 48px;
+  padding: 0;
+}
+.has-forecast .locate-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 
 .search-panel {
   position: absolute;
@@ -288,16 +302,46 @@ main.is-updating { opacity: 0.55; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 16px 18px;
+  transition: background-color 0.45s ease, border-color 0.35s ease, color 0.35s ease;
+}
+.now.is-preview {
+  border-color: var(--accent);
 }
 .now-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .now-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.11em;
   color: var(--ink-soft);
 }
-.now-actions { display: flex; flex: 0 0 auto; margin: -6px -8px 0 0; }
+.now-eyebrow.is-preview {
+  color: var(--accent);
+}
+.now-actions { display: flex; align-items: center; flex: 0 0 auto; margin: -6px -8px 0 0; }
+.back-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: transform 0.1s ease, box-shadow 0.1s ease, opacity 0.15s ease;
+}
+.back-now:hover { opacity: 0.92; }
+.back-now:active { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--ink); }
+.app[data-mood='night'] .back-now { color: #161a35; }
+.now-actions .back-now { margin: 2px 6px 0 0; }
 .star, .refresh {
   flex: 0 0 auto;
   display: grid;
@@ -344,7 +388,32 @@ main.is-updating { opacity: 0.55; }
   gap: 4px;
 }
 .stage-copy { width: 100%; }
-.stage-eyebrow { display: none; }
+.stage-head {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stage.is-preview .stage-head {
+  display: flex;
+  margin-bottom: 8px;
+}
+.stage-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ink);
+}
+.stage-eyebrow svg { color: var(--accent); flex: 0 0 auto; }
 .bubble {
   position: relative;
   width: 100%;
@@ -355,6 +424,7 @@ main.is-updating { opacity: 0.55; }
   padding: 14px 18px;
   font-size: 17px;
   line-height: 1.4;
+  transition: background-color 0.45s ease, border-color 0.35s ease, color 0.35s ease;
 }
 .bubble p { margin: 0; }
 .bubble p + p { margin-top: 6px; }
@@ -382,6 +452,7 @@ main.is-updating { opacity: 0.55; }
 .app[data-mood='night'] .retry { color: #161a35; }
 
 .cat { width: min(240px, 66vw); height: auto; overflow: visible; margin-top: 6px; }
+.has-forecast .cat { width: min(200px, 54vw); margin-top: 2px; }
 .cat-body { animation: breathe 4s ease-in-out infinite; transform-origin: 110px 200px; }
 .cat-tail { animation: swish 3s ease-in-out infinite; transform-origin: 150px 175px; }
 .cat-drops path, .cat-flakes g { animation: fall 1.6s linear infinite; }
@@ -438,11 +509,12 @@ main.is-updating { opacity: 0.55; }
   box-shadow: var(--shadow);
   padding: 16px 0 12px;
   min-width: 0;
+  transition: background-color 0.45s ease, border-color 0.35s ease, color 0.35s ease;
 }
 .hourly ol {
   list-style: none;
   margin: 0;
-  padding: 0 12px 6px;
+  padding: 4px 12px 8px;
   display: flex;
   gap: 6px;
   overflow-x: auto;
@@ -453,17 +525,52 @@ main.is-updating { opacity: 0.55; }
 .hourly li {
   position: relative;
   flex: 0 0 68px;
+  border-radius: 12px;
+  scroll-snap-align: start;
+  border: 2px solid transparent;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.hourly li.wet { background: var(--wet); }
+.hourly li.is-now { background: var(--surface-now); }
+.hourly li.is-selected {
+  background: var(--surface-now);
+  border-color: var(--accent);
+  box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.hourly li.wet.is-selected {
+  background: color-mix(in srgb, var(--wet) 70%, var(--surface-now));
+}
+.h-btn {
+  width: 100%;
+  height: 100%;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   padding: 10px 4px;
-  border-radius: 12px;
-  scroll-snap-align: start;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: center;
 }
-.hourly li.wet { background: var(--wet); }
+.h-btn:hover { background: var(--surface-subtle); }
+.hourly li.is-selected .h-btn:hover { background: transparent; }
+.h-day {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  line-height: 1;
+}
 .h-time { font-size: 12px; font-weight: 700; color: var(--ink-soft); white-space: nowrap; }
-.hourly li:first-child .h-time { color: var(--ink); }
+.hourly li.is-now .h-time,
+.hourly li.is-selected .h-time { color: var(--ink); }
 .h-temp { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
 .h-pop {
   display: flex;
@@ -491,6 +598,7 @@ main.is-updating { opacity: 0.55; }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
 
 .skeleton {
   height: 150px;
@@ -565,15 +673,29 @@ main.is-updating { opacity: 0.55; }
 .now-metrics dd { margin: 0; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .outlook ul { list-style: none; margin: 0; padding: 0 12px; }
-.outlook li {
+.outlook li { padding: 2px 0; }
+.outlook li + li { border-top: 1px solid var(--border-subtle); }
+.outlook-btn, .outlook-row {
+  width: 100%;
   display: grid;
   grid-template-columns: minmax(42px, 1fr) 24px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.25fr);
   align-items: center;
   gap: clamp(4px, 1.2vw, 12px);
   padding: 8px 6px;
   font-size: clamp(12px, 2.8vw, 14px);
+  text-align: left;
 }
-.outlook li + li { border-top: 1px solid var(--border-subtle); }
+.outlook-btn {
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+.outlook-btn:hover { background: var(--surface-subtle); }
+.outlook li.is-selected .outlook-btn {
+  background: var(--surface-now);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .outlook time, .outlook-temps { font-weight: 700; font-variant-numeric: tabular-nums; }
 .outlook-sky { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .outlook-cond {
@@ -795,21 +917,25 @@ main.is-updating { opacity: 0.55; }
     gap: 14px;
     min-width: 0;
   }
+  .has-forecast .stage-head {
+    display: flex;
+    width: 100%;
+    margin-bottom: 0;
+  }
   .has-forecast .stage-eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 11px;
-    border-radius: 999px;
     background: var(--surface-subtle);
     border: 1px solid var(--border-subtle);
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
     letter-spacing: 0.11em;
-    color: var(--ink);
   }
-  .has-forecast .stage-eyebrow svg { color: var(--accent); }
+  .has-forecast .stage-back { display: none; }
+  .has-forecast .back-now {
+    min-height: 28px;
+    padding: 3px 11px;
+    border: 1px solid transparent;
+    box-shadow: none;
+  }
+  .has-forecast .back-now:active { transform: none; box-shadow: none; }
+  .has-forecast .now-actions .back-now { margin: 0; }
   .has-forecast .bubble {
     background: transparent;
     border: 0;
@@ -852,6 +978,10 @@ main.is-updating { opacity: 0.55; }
     padding: 22px 24px;
     border: 1px solid var(--border-subtle);
     box-shadow: var(--card-shadow-soft);
+  }
+  .has-forecast .now.is-preview,
+  .has-forecast .stage.is-preview {
+    border-color: color-mix(in srgb, var(--accent) 48%, transparent);
   }
   .has-forecast .now-actions { margin: -6px -6px 0 0; }
   .has-forecast .refresh { width: 32px; height: 32px; border-radius: 8px; }
@@ -920,7 +1050,7 @@ main.is-updating { opacity: 0.55; }
   }
 
   .has-forecast .hourly ol {
-    padding: 0;
+    padding: 2px 0 4px;
     gap: 10px;
     scroll-padding-inline: 0;
     scrollbar-width: none;
@@ -928,13 +1058,16 @@ main.is-updating { opacity: 0.55; }
   .has-forecast .hourly ol::-webkit-scrollbar { display: none; }
   .has-forecast .hourly li {
     flex: 0 0 calc((100% - 7 * 10px) / 8);
-    padding: 14px 8px 12px;
-    gap: 8px;
     border-radius: 14px;
     background: var(--surface-tile);
     border: 1px solid var(--border-subtle);
   }
-  .has-forecast .hourly li:first-child {
+  .has-forecast .h-btn {
+    padding: 14px 8px 12px;
+    gap: 8px;
+    border-radius: 13px;
+  }
+  .has-forecast .hourly li.is-now {
     background: var(--surface-now);
     border-color: color-mix(in srgb, var(--accent) 34%, transparent);
   }
@@ -942,15 +1075,24 @@ main.is-updating { opacity: 0.55; }
     background: var(--wet);
     border-color: color-mix(in srgb, var(--rain) 30%, transparent);
   }
+  .has-forecast .hourly li.is-selected {
+    background: var(--surface-now);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .has-forecast .hourly li.wet.is-selected {
+    background: color-mix(in srgb, var(--wet) 70%, var(--surface-now));
+  }
   .has-forecast .h-bar-track { height: 18px; }
   .has-forecast .h-bar { width: 5px; }
 
   /* 7-Day Outlook Desktop Table */
   .has-forecast .outlook ul { padding: 0; }
-  .has-forecast .outlook li {
+  .has-forecast .outlook-btn,
+  .has-forecast .outlook-row {
     grid-template-columns: 76px minmax(150px, 1.25fr) 86px 104px minmax(180px, 1.5fr);
     gap: 16px;
-    padding: 11px 6px;
+    padding: 11px 10px;
     font-size: 14px;
   }
   .has-forecast .outlook-cond {

@@ -227,6 +227,9 @@ export default function App() {
       <div className={showForecast ? 'shell has-forecast' : 'shell'}>
         <header className="top">
           <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <CatMarkIcon size={18} />
+            </span>
             <span className="brand-name">Whisker</span>
             <span className="brand-sub">the weathercat</span>
           </div>
@@ -277,21 +280,31 @@ export default function App() {
           </p>
         )}
 
+        {showForecast && (
+          <PlaceHero place={place} saved={isSaved} onToggleSaved={toggleSaved} />
+        )}
+
         <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
           {showForecast && (
             <Now
               model={model}
               place={place}
               unit={unit}
-              saved={isSaved}
-              onToggleSaved={toggleSaved}
               refreshing={updating}
               onRefresh={() => load(place)}
             />
           )}
 
           <section className="stage" aria-live="polite">
-            <div className="bubble">{bubble}</div>
+            <div className="stage-copy">
+              {showForecast && (
+                <span className="stage-eyebrow">
+                  <CatMarkIcon size={13} />
+                  <span>Whisker&rsquo;s report</span>
+                </span>
+              )}
+              <div className="bubble">{bubble}</div>
+            </div>
             <Cat pose={pose} />
           </section>
 
@@ -320,19 +333,54 @@ export default function App() {
         )}
 
         <footer className="foot">
-          Forecast data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).
-          {places.some((p) => p.fromDevice) || place?.fromDevice ? (
-            <> Location names by <a href="https://www.bigdatacloud.com/">BigDataCloud</a>.</>
-          ) : null}
+          <span className="foot-brand">
+            <CatMarkIcon size={14} />
+            Made for humans. Supervised by Whisker.
+          </span>
+          <span className="foot-credit">
+            Forecast data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).
+            {places.some((p) => p.fromDevice) || place?.fromDevice ? (
+              <> Location names by <a href="https://www.bigdatacloud.com/">BigDataCloud</a>.</>
+            ) : null}
+          </span>
         </footer>
       </div>
     </div>
   );
 }
 
+function CatMarkIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="currentColor">
+      <path d="M5 10.5L6.2 4.2l4.4 3.2c.9-.2 1.9-.2 2.8 0l4.4-3.2L19 10.5c.8 1.2 1.2 2.5 1.2 3.9 0 3.7-3.6 6.4-8.2 6.4s-8.2-2.7-8.2-6.4c0-1.4.4-2.7 1.2-3.9Z" />
+      <circle cx={9.3} cy={13.4} r={1.1} fill="var(--paper)" />
+      <circle cx={14.7} cy={13.4} r={1.1} fill="var(--paper)" />
+      <path d="M11 15.6h2l-1 1.1Z" fill="var(--paper)" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx={12} cy={12} r={9} />
+      <path d="M12 7v5l3.2 2" />
+    </svg>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+      <rect x={3} y={5} width={18} height={16} rx={3} />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </svg>
+  );
+}
+
 function PinIcon() {
   return (
-    <svg viewBox="0 0 24 24" width={14} height={14} aria-label="Your location">
+    <svg viewBox="0 0 24 24" width={14} height={14} aria-hidden="true">
       <path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z" fill="currentColor" />
       <circle cx={12} cy={10} r={2.6} fill="var(--paper)" />
     </svg>
@@ -348,73 +396,111 @@ function ShareIcon() {
   );
 }
 
+function PlaceHero({
+  place,
+  saved,
+  onToggleSaved,
+}: {
+  place: Place;
+  saved: boolean;
+  onToggleSaved: () => void;
+}) {
+  const named = !place.fromDevice || place.name !== 'My location';
+  const sub = named
+    ? placeLabel(place)
+    : `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`;
+
+  return (
+    <div className="place-hero">
+      <span className="place-eyebrow">
+        <PinIcon />
+        <span>{place.fromDevice ? 'Current location' : 'Your forecast'}</span>
+      </span>
+      <div className="place-title-row">
+        <h1>{place.name}</h1>
+        <button
+          type="button"
+          className="star"
+          aria-pressed={saved}
+          aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
+          title={saved ? 'Saved' : 'Save this place'}
+          onClick={onToggleSaved}
+        >
+          <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true">
+            <path
+              d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"
+              fill={saved ? 'var(--accent)' : 'none'}
+              stroke="currentColor"
+              strokeWidth={1.8}
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
+      {sub && <p className="place-sub">{sub}</p>}
+    </div>
+  );
+}
+
 function Now({
   model,
   place,
   unit,
-  saved,
-  onToggleSaved,
   refreshing,
   onRefresh,
 }: {
   model: WeatherModel;
   place: Place;
   unit: Unit;
-  saved: boolean;
-  onToggleSaved: () => void;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
   const { current, today } = model;
-  const { label } = describeCode(current.code);
-  const named = !place.fromDevice || place.name !== 'My location';
-  const sub = named
-    ? [place.fromDevice ? 'Current location' : null, placeLabel(place)].filter(Boolean).join(' · ')
-    : `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`;
+  const { label, sky } = describeCode(current.code);
   return (
     <section className="now" aria-label={`Current weather in ${place.name}`}>
       <div className="now-head">
-        <div className="now-place">
-          <h1>{place.name}</h1>
-          {sub && <p>{sub}</p>}
-        </div>
+        <span className="now-eyebrow">Right now</span>
         <div className="now-actions">
-          <button type="button" className="refresh" aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
-            title="Refresh forecast" disabled={refreshing} onClick={onRefresh}>
-            <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" fill="none"
-              stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20 4v5h-5m5 0a8 8 0 1 0 .1 5.5" />
-            </svg>
-          </button>
           <button
             type="button"
-            className="star"
-            aria-pressed={saved}
-            aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
-            title={saved ? 'Saved' : 'Save this place'}
-            onClick={onToggleSaved}
+            className="refresh"
+            aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
+            title="Refresh forecast"
+            disabled={refreshing}
+            onClick={onRefresh}
           >
-            <svg viewBox="0 0 24 24" width={22} height={22} aria-hidden="true">
-              <path
-                d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"
-                fill={saved ? 'var(--accent)' : 'none'}
-                stroke="currentColor"
-                strokeWidth={1.8}
-                strokeLinejoin="round"
-              />
+            <svg
+              viewBox="0 0 24 24"
+              width={18}
+              height={18}
+              aria-hidden="true"
+              className={refreshing ? 'spin' : undefined}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M20 4v5h-5m5 0a8 8 0 1 0 .1 5.5" />
             </svg>
           </button>
         </div>
       </div>
       <div className="now-main">
         <span className="now-temp">{formatTemp(current.tempC, unit)}</span>
-        <div className="now-detail">
-          <span className="now-cond">{label}</span>
+        <span className="now-sky" aria-hidden="true">
+          <SkyIcon sky={sky} isDay={current.isDay} size={40} />
+        </span>
+      </div>
+      <div className="now-detail">
+        <span className="now-cond">{label}</span>
+        <span className="now-meta-line">
           <span>
-            H {formatTemp(today.maxC, unit)} · L {formatTemp(today.minC, unit)}
+            High <strong>{formatTemp(today.maxC, unit)}</strong> · Low <strong>{formatTemp(today.minC, unit)}</strong>
           </span>
-          <span>Feels like {formatTemp(current.feelsC, unit)}</span>
-        </div>
+          <span className="now-feels">Feels like {formatTemp(current.feelsC, unit)}</span>
+        </span>
       </div>
       <dl className="now-metrics">
         <WeatherMetric icon="sunrise" label="Sunrise" value={formatSunTime(today.sunrise)} />
@@ -441,8 +527,8 @@ type WeatherDetailIcon = 'sunrise' | 'sunset' | 'sun' | 'wind' | 'drop';
 
 function DetailIcon({ kind }: { kind: WeatherDetailIcon }) {
   return (
-    <svg className="detail-icon" viewBox="0 0 24 24" width={24} height={24} aria-hidden="true"
-      fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+    <svg className="detail-icon" viewBox="0 0 24 24" width={20} height={20} aria-hidden="true"
+      fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
       {(kind === 'sunrise' || kind === 'sunset') && (
         <>
           <path d="M3 18h18M6 15a6 6 0 0 1 12 0" fill="var(--sun)" />
@@ -476,12 +562,24 @@ function WeatherMetric({ icon, label, value }: { icon: WeatherDetailIcon; label:
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
 
 function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Unit }) {
+  const weekMin = Math.min(...days.map((d) => d.minC));
+  const weekMax = Math.max(...days.map((d) => d.maxC));
+  const span = Math.max(weekMax - weekMin, 1);
+
   return (
     <section className="outlook" aria-labelledby="outlook-heading">
-      <h2 id="outlook-heading">{days.length === 7 ? '7-day outlook' : 'Daily outlook'}</h2>
+      <div className="section-head">
+        <h2 id="outlook-heading">
+          <CalendarIcon />
+          <span>{days.length === 7 ? '7-day outlook' : 'Daily outlook'}</span>
+        </h2>
+        <span className="section-meta">Daily forecast</span>
+      </div>
       <ul>
         {days.map((day, i) => {
           const condition = day.code === null ? null : describeCode(day.code);
+          const leftPct = ((day.minC - weekMin) / span) * 100;
+          const widthPct = Math.max(((day.maxC - day.minC) / span) * 100, 10);
           return (
             <li key={day.date}>
               <time dateTime={day.date}>{i === 0 ? 'Today' : weekday.format(new Date(day.date))}</time>
@@ -489,11 +587,13 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
                 {condition && (
                   <>
                     <SkyIcon sky={condition.sky} isDay size={24} />
-                    <span className="visually-hidden">{condition.label}</span>
+                    <span className="outlook-cond">{condition.label}</span>
                   </>
                 )}
               </span>
-              <span className="outlook-temps">H {formatTemp(day.maxC, unit)} · L {formatTemp(day.minC, unit)}</span>
+              <span className="outlook-temps">
+                H {formatTemp(day.maxC, unit)} · L {formatTemp(day.minC, unit)}
+              </span>
               <span className="outlook-stat" title="Precipitation chance">
                 <DetailIcon kind="drop" />
                 <span className="visually-hidden">Precipitation chance </span>
@@ -504,6 +604,13 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
                 <span className="visually-hidden">Max wind </span>
                 {formatWind(day.maxWindKmh, unit)}
               </span>
+              <span className="outlook-range" aria-hidden="true">
+                <span className="range-lo">{formatTemp(day.minC, unit)}</span>
+                <span className="range-track">
+                  <span className="range-fill" style={{ left: `${leftPct}%`, width: `${widthPct}%` }} />
+                </span>
+                <span className="range-hi">{formatTemp(day.maxC, unit)}</span>
+              </span>
             </li>
           );
         })}
@@ -513,10 +620,66 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
 }
 
 function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
+  const listRef = useRef<HTMLOListElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(true);
+
+  const syncScroll = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    setCanPrev(el.scrollLeft > 4);
+    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    syncScroll();
+    window.addEventListener('resize', syncScroll);
+    return () => window.removeEventListener('resize', syncScroll);
+  }, [model.hours, syncScroll]);
+
+  const scrollByPage = (dir: -1 | 1) => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * (el.clientWidth + 10), behavior: 'smooth' });
+  };
+
   return (
     <section className="hourly" aria-label="Hourly forecast">
-      <h2 id="hourly-heading">Next 24 hours</h2>
-      <ol tabIndex={0} aria-labelledby="hourly-heading">
+      <div className="section-head">
+        <h2 id="hourly-heading">
+          <ClockIcon />
+          <span>Hour by hour</span>
+        </h2>
+        <div className="section-meta-group">
+          <span className="section-meta">Next {model.hours.length} hours</span>
+          <div className="hourly-nav">
+            <button
+              type="button"
+              aria-label="Earlier hours"
+              disabled={!canPrev}
+              onClick={() => scrollByPage(-1)}
+            >
+              <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 6l-6 6 6 6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label="Later hours"
+              disabled={!canNext}
+              onClick={() => scrollByPage(1)}
+            >
+              <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <ol ref={listRef} tabIndex={0} aria-labelledby="hourly-heading" onScroll={syncScroll}>
         {model.hours.map((h, i) => {
           const { sky, label } = describeCode(h.code);
           const pop = h.pop ?? 0;
@@ -527,8 +690,10 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
               <span className="visually-hidden">{label}</span>
               <span className="h-temp">{formatTemp(h.tempC, unit)}</span>
               <span className="h-pop" title="Chance of precipitation">
-                <span className="h-bar" style={{ height: `${Math.max(pop, 4)}%` }} />
-                <span className="h-pct">{h.pop === null ? '–' : `${pop}%`}</span>
+                <span className="h-bar-track">
+                  <span className="h-bar" style={{ height: `${Math.max(pop, 4)}%` }} />
+                </span>
+                <span className="h-pct">{h.pop === null ? '–' : `${pop}% rain`}</span>
               </span>
             </li>
           );

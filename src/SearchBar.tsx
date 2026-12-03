@@ -118,13 +118,20 @@ export function SearchBar({ onPick, onLocate, locating, geoSupported }: Props) {
           />
         </label>
         {geoSupported && (
-          <button type="button" className="locate" onClick={onLocate} disabled={locating}>
+          <button
+            type="button"
+            className="locate"
+            onClick={onLocate}
+            disabled={locating}
+            aria-label={locating ? 'Locating…' : 'Use my location'}
+            title={locating ? 'Locating…' : 'Use my location'}
+          >
             <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" className={locating ? 'spin' : ''}>
               <circle cx={12} cy={12} r={4} fill="currentColor" />
               <circle cx={12} cy={12} r={8} fill="none" stroke="currentColor" strokeWidth={2} />
               <path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" strokeWidth={2} strokeLinecap="round" />
             </svg>
-            <span>{locating ? 'Locating…' : 'Use my location'}</span>
+            <span className="locate-label">{locating ? 'Locating…' : 'Use my location'}</span>
           </button>
         )}
       </div>

@@ -8,6 +8,7 @@
     "helper": "bash scripts/helper.sh",
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "deploy:surge": "yarn build && surge dist whisker-the-weathercat-preview.surge.sh",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -b"

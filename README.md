@@ -25,6 +25,7 @@ yarn helper       # formatted command guide
 yarn dev          # http://localhost:5173
 yarn test         # run the unit tests
 yarn build        # type-check + production build in dist/
+yarn deploy:surge # build and deploy dist/ to Surge via CLI
 yarn preview      # serve the production build locally
 ```
 

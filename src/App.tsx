@@ -282,7 +282,7 @@ export default function App() {
   const mood = showForecast ? (report?.mood ?? 'cloudy') : 'waiting';
   const updating = status.kind === 'loading' && model !== null;
 
-  // Match the phone's status bar to Whisker's mood.
+  // Match the phone's status bar and overscroll background to Whisker's mood.
   useEffect(() => {
     if (!appRef.current) return;
     const bg = getComputedStyle(appRef.current).getPropertyValue('--bg').trim();
@@ -290,6 +290,8 @@ export default function App() {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', bg);
+    document.documentElement.style.backgroundColor = bg;
+    document.body.style.backgroundColor = bg;
   }, [mood]);
 
   const stalePrefix = navigator.onLine

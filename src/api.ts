@@ -52,12 +52,12 @@ const GEO_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 const REVERSE_URL = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(url: string, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
   let res: Response | undefined;
   // Retry transient network failures (timeouts, dropped connections) a couple of times.
   for (let attempt = 0; attempt < 3 && !res; attempt++) {
     try {
-      res = await fetch(url, { signal });
+      res = await fetch(url, { signal, cache });
     } catch (err) {
       if ((err as Error).name === 'AbortError') throw err;
       if (attempt === 2) {
@@ -175,7 +175,7 @@ export async function fetchForecast(
     timezone: 'auto',
     forecast_days: '7',
   });
-  const data = await getJson<RawForecast>(`${FORECAST_URL}?${params}`, signal);
+  const data = await getJson<RawForecast>(`${FORECAST_URL}?${params}`, signal, 'no-store');
   if (!data?.current || !data.hourly?.time?.length || !data.daily?.time?.length) {
     throw new RequestError('The forecast came back incomplete. Try again in a moment.');
   }

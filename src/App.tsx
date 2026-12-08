@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchForecast, reverseGeocode, type Place, type RawForecast } from './api';
+import {
+  fetchForecast,
+  reverseGeocode,
+  type Place,
+  type RawForecast,
+} from './api';
 import { Cat, type CatPose } from './Cat';
 import { useInstall } from './pwa';
 import { isWetHour, writeReport } from './report';
@@ -20,6 +25,7 @@ import {
   formatHour,
   formatTemp,
   placeNow,
+  type Hour,
   type Unit,
   type WeatherModel,
 } from './weather';
@@ -37,14 +43,27 @@ interface LastForecast {
 }
 
 const STALE_MS = 15 * 60 * 1000;
+const GEO_TIMEOUT_MS = 12_000;
+const GEO_MAX_AGE_MS = 10 * 60 * 1000;
+const KMH_PER_MPH = 1.609344;
+const SCROLL_EDGE_PX = 4;
+const HOURLY_SCROLL_GAP_PX = 10;
+const MIN_POP_BAR_PCT = 4;
+const MIN_RANGE_BAR_PCT = 10;
+
 const saved = loadSaved();
 
 function formatFetchedAt(ms: number): string {
-  const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${d.toLocaleDateString([], { weekday: 'long' })} ${time}`;
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const isToday = date.toDateString() === new Date().toDateString();
+  if (isToday) return time;
+
+  const dayName = date.toLocaleDateString([], { weekday: 'long' });
+  return `${dayName} ${time}`;
 }
 
 export default function App() {
@@ -52,14 +71,17 @@ export default function App() {
   const [place, setPlace] = useState<Place | null>(saved.place ?? null);
   const [places, setPlaces] = useState<Place[]>(saved.places ?? []);
   const [model, setModel] = useState<WeatherModel | null>(null);
-  const [status, setStatus] = useState<Status>(saved.place ? { kind: 'loading' } : { kind: 'idle' });
+  const [status, setStatus] = useState<Status>(
+    saved.place ? { kind: 'loading' } : { kind: 'idle' },
+  );
   const [staleSince, setStaleSince] = useState<number | null>(null);
   const [locating, setLocating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const last = useRef<LastForecast | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
-  const geoSupported = typeof navigator !== 'undefined' && 'geolocation' in navigator;
+  const geoSupported =
+    typeof navigator !== 'undefined' && 'geolocation' in navigator;
   const { canInstall, install, showIosHint, dismissIosHint } = useInstall();
 
   const load = useCallback(async (p: Place) => {
@@ -82,20 +104,28 @@ export default function App() {
       const fetchedAt = Date.now();
       last.current = { key, raw, fetchedAt };
       cacheForecast(p, raw, fetchedAt);
-      setModel(buildModel(raw, p));
+      setModel(buildModel(raw, p, placeNow(raw)) ?? buildModel(raw, p));
       setStatus({ kind: 'ready' });
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
+
       const prev = last.current?.key === key ? last.current : null;
-      const fallback = prev ? buildModel(prev.raw, p, placeNow(prev.raw)) : null;
+      const fallback = prev
+        ? buildModel(prev.raw, p, placeNow(prev.raw))
+        : null;
+
       if (prev && fallback) {
         setModel(fallback);
         setStaleSince(prev.fetchedAt);
         setStatus({ kind: 'ready' });
-      } else {
-        setModel(null);
-        setStatus({ kind: 'error', message: (err as Error).message || 'Something went wrong.' });
+        return;
       }
+
+      setModel(null);
+      setStatus({
+        kind: 'error',
+        message: (err as Error).message || 'Something went wrong.',
+      });
     }
   }, []);
 
@@ -117,11 +147,20 @@ export default function App() {
   // Refresh when the app comes back into view with an old forecast, or the connection returns.
   useEffect(() => {
     const refresh = (force: boolean) => {
-      const p = placeRef.current;
-      if (!p) return;
-      if (force || !last.current || Date.now() - last.current.fetchedAt > STALE_MS) load(p);
+      const currentPlace = placeRef.current;
+      if (!currentPlace) return;
+
+      const isStale =
+        !last.current || Date.now() - last.current.fetchedAt > STALE_MS;
+      if (force || isStale) {
+        load(currentPlace);
+      }
     };
-    const onVisible = () => document.visibilityState === 'visible' && refresh(false);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refresh(false);
+      }
+    };
     const onOnline = () => refresh(true);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
@@ -144,37 +183,58 @@ export default function App() {
       (pos) => {
         setLocating(false);
         const { latitude, longitude } = pos.coords;
-        const here: Place = { name: 'My location', latitude, longitude, fromDevice: true };
+        const here: Place = {
+          name: 'My location',
+          latitude,
+          longitude,
+          fromDevice: true,
+        };
         const key = placeKey(here);
         pick(here);
         reverseGeocode(latitude, longitude).then((named) => {
           if (!named) return;
-          const rename = (p: Place) => (p.fromDevice && placeKey(p) === key ? { ...p, ...named } : p);
-          setPlace((p) => (p ? rename(p) : p));
-          setPlaces((ps) => ps.map(rename));
+          const applyName = (entry: Place): Place => {
+            if (entry.fromDevice && placeKey(entry) === key) {
+              return { ...entry, ...named };
+            }
+            return entry;
+          };
+          setPlace((current) => (current ? applyName(current) : current));
+          setPlaces((list) => list.map(applyName));
         });
       },
       (err) => {
         setLocating(false);
-        setNotice(
-          err.code === err.PERMISSION_DENIED
-            ? "Location access is turned off, so I can't sniff out where you are. Search for a city instead."
-            : "I couldn't pin down your location just now. Try again, or search for a city.",
-        );
+        if (err.code === err.PERMISSION_DENIED) {
+          setNotice(
+            "Location access is turned off, so I can't sniff out where you are. Search for a city instead.",
+          );
+        } else {
+          setNotice(
+            "I couldn't pin down your location just now. Try again, or search for a city.",
+          );
+        }
       },
-      { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60 * 1000 },
+      {
+        enableHighAccuracy: false,
+        timeout: GEO_TIMEOUT_MS,
+        maximumAge: GEO_MAX_AGE_MS,
+      },
     );
   }, [geoSupported, pick]);
 
-  const isSaved = !!place && places.some((p) => placeKey(p) === placeKey(place));
+  const isSaved =
+    !!place && places.some((p) => placeKey(p) === placeKey(place));
   const toggleSaved = () => {
     if (!place) return;
     const key = placeKey(place);
-    setPlaces((ps) =>
-      ps.some((p) => placeKey(p) === key)
-        ? ps.filter((p) => placeKey(p) !== key)
-        : [place, ...ps].slice(0, MAX_SAVED),
-    );
+    setPlaces((list) => {
+      const alreadySaved = list.some((p) => placeKey(p) === key);
+      if (alreadySaved) {
+        return list.filter((p) => placeKey(p) !== key);
+      }
+      return [place, ...list].slice(0, MAX_SAVED);
+    });
   };
 
   const changeUnit = (u: Unit) => {
@@ -183,7 +243,11 @@ export default function App() {
   };
 
   const t = useCallback((c: number) => formatTemp(c, unit), [unit]);
-  const report = useMemo(() => (model ? writeReport(model, t) : null), [model, t]);
+
+  const report = useMemo(() => {
+    if (!model) return null;
+    return writeReport(model, t);
+  }, [model, t]);
 
   let pose: CatPose = 'waiting';
   let bubble: React.ReactNode;
@@ -202,7 +266,8 @@ export default function App() {
   } else if (status.kind === 'idle') {
     bubble = (
       <p>
-        Hi, I'm <strong>Whisker</strong>. Tell me where you are and I'll tell you whether you need an umbrella.
+        Hi, I'm <strong>Whisker</strong>. Tell me where you are and I'll tell
+        you whether you need an umbrella.
       </p>
     );
   } else if (!model) {
@@ -212,15 +277,27 @@ export default function App() {
     bubble = report.lines.map((l) => <p key={l}>{l}</p>);
   }
 
-  const showForecast = model !== null && place !== null && status.kind !== 'error';
+  const showForecast =
+    model !== null && place !== null && status.kind !== 'error';
   const mood = showForecast ? (report?.mood ?? 'cloudy') : 'waiting';
   const updating = status.kind === 'loading' && model !== null;
 
   // Match the phone's status bar to Whisker's mood.
   useEffect(() => {
-    const bg = appRef.current && getComputedStyle(appRef.current).getPropertyValue('--bg').trim();
-    if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+    if (!appRef.current) return;
+    const bg = getComputedStyle(appRef.current).getPropertyValue('--bg').trim();
+    if (!bg) return;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', bg);
   }, [mood]);
+
+  const stalePrefix = navigator.onLine
+    ? "Couldn't refresh the forecast."
+    : "You're offline.";
+
+  const hasDevicePlace =
+    places.some((p) => p.fromDevice) || Boolean(place?.fromDevice);
 
   return (
     <div className="app" data-mood={mood} ref={appRef}>
@@ -235,14 +312,24 @@ export default function App() {
           </div>
           <div className="units" role="group" aria-label="Temperature unit">
             {(['C', 'F'] as const).map((u) => (
-              <button key={u} type="button" aria-pressed={unit === u} onClick={() => changeUnit(u)}>
+              <button
+                key={u}
+                type="button"
+                aria-pressed={unit === u}
+                onClick={() => changeUnit(u)}
+              >
                 °{u}
               </button>
             ))}
           </div>
         </header>
 
-        <SearchBar onPick={pick} onLocate={locate} locating={locating} geoSupported={geoSupported} />
+        <SearchBar
+          onPick={pick}
+          onLocate={locate}
+          locating={locating}
+          geoSupported={geoSupported}
+        />
 
         {places.length > 0 && (
           <nav className="saved" aria-label="Saved places">
@@ -270,10 +357,14 @@ export default function App() {
         )}
         {staleSince !== null && (
           <p className="notice" role="status">
-            {navigator.onLine ? "Couldn't refresh the forecast." : "You're offline."} Showing the forecast from{' '}
+            {stalePrefix} Showing the forecast from{' '}
             {formatFetchedAt(staleSince)}.
             {navigator.onLine && place && (
-              <button type="button" className="link-btn" onClick={() => load(place)}>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => load(place)}
+              >
                 Try again
               </button>
             )}
@@ -281,10 +372,27 @@ export default function App() {
         )}
 
         {showForecast && (
-          <PlaceHero place={place} saved={isSaved} onToggleSaved={toggleSaved} />
+          <PlaceHero
+            place={place}
+            saved={isSaved}
+            onToggleSaved={toggleSaved}
+          />
         )}
 
-        <main className={updating ? 'is-updating' : ''} aria-busy={status.kind === 'loading'}>
+        <main aria-busy={status.kind === 'loading'}>
+          <section className="stage" aria-live="polite">
+            <div className="stage-copy">
+              {showForecast && (
+                <span className="stage-eyebrow">
+                  <CatMarkIcon size={13} />
+                  <span>Whisker’s report</span>
+                </span>
+              )}
+              <div className="bubble">{bubble}</div>
+            </div>
+            <Cat pose={pose} />
+          </section>
+
           {showForecast && (
             <Now
               model={model}
@@ -295,27 +403,21 @@ export default function App() {
             />
           )}
 
-          <section className="stage" aria-live="polite">
-            <div className="stage-copy">
-              {showForecast && (
-                <span className="stage-eyebrow">
-                  <CatMarkIcon size={13} />
-                  <span>Whisker&rsquo;s report</span>
-                </span>
-              )}
-              <div className="bubble">{bubble}</div>
-            </div>
-            <Cat pose={pose} />
-          </section>
-
-          {showForecast && <Hourly model={model} unit={unit} />}
-          {showForecast && model.outlook.length > 0 && <DailyOutlook days={model.outlook} unit={unit} />}
-          {!model && status.kind === 'loading' && <div className="skeleton" aria-hidden="true" />}
+          {showForecast && <Hourly hours={model.hours} unit={unit} />}
+          {showForecast && model.outlook.length > 0 && (
+            <DailyOutlook days={model.outlook} unit={unit} />
+          )}
+          {!model && status.kind === 'loading' && (
+            <div className="skeleton" aria-hidden="true" />
+          )}
         </main>
 
         {canInstall && (
           <section className="install">
-            <p>Keep Whisker on your home screen. It opens instantly and works offline.</p>
+            <p>
+              Keep Whisker on your home screen. It opens instantly and works
+              offline.
+            </p>
             <button type="button" className="retry" onClick={install}>
               Install
             </button>
@@ -324,9 +426,15 @@ export default function App() {
         {showIosHint && (
           <section className="install">
             <p>
-              To install Whisker, tap <ShareIcon /> <strong>Share</strong>, then <strong>Add to Home Screen</strong>.
+              To install Whisker, tap <ShareIcon /> <strong>Share</strong>, then{' '}
+              <strong>Add to Home Screen</strong>.
             </p>
-            <button type="button" className="close" aria-label="Dismiss" onClick={dismissIosHint}>
+            <button
+              type="button"
+              className="close"
+              aria-label="Dismiss"
+              onClick={dismissIosHint}
+            >
               ×
             </button>
           </section>
@@ -338,10 +446,15 @@ export default function App() {
             Made for humans. Supervised by Whisker.
           </span>
           <span className="foot-credit">
-            Forecast data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).
-            {places.some((p) => p.fromDevice) || place?.fromDevice ? (
-              <> Location names by <a href="https://www.bigdatacloud.com/">BigDataCloud</a>.</>
-            ) : null}
+            Forecast data by{' '}
+            <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0).
+            {hasDevicePlace && (
+              <>
+                {' '}
+                Location names by{' '}
+                <a href="https://www.bigdatacloud.com/">BigDataCloud</a>.
+              </>
+            )}
           </span>
         </footer>
       </div>
@@ -351,7 +464,13 @@ export default function App() {
 
 function CatMarkIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="currentColor">
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      fill="currentColor"
+    >
       <path d="M5 10.5L6.2 4.2l4.4 3.2c.9-.2 1.9-.2 2.8 0l4.4-3.2L19 10.5c.8 1.2 1.2 2.5 1.2 3.9 0 3.7-3.6 6.4-8.2 6.4s-8.2-2.7-8.2-6.4c0-1.4.4-2.7 1.2-3.9Z" />
       <circle cx={9.3} cy={13.4} r={1.1} fill="var(--paper)" />
       <circle cx={14.7} cy={13.4} r={1.1} fill="var(--paper)" />
@@ -362,7 +481,17 @@ function CatMarkIcon({ size = 16 }: { size?: number }) {
 
 function ClockIcon() {
   return (
-    <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      width={18}
+      height={18}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx={12} cy={12} r={9} />
       <path d="M12 7v5l3.2 2" />
     </svg>
@@ -371,7 +500,17 @@ function ClockIcon() {
 
 function CalendarIcon() {
   return (
-    <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      width={18}
+      height={18}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <rect x={3} y={5} width={18} height={16} rx={3} />
       <path d="M16 3v4M8 3v4M3 10h18" />
     </svg>
@@ -381,7 +520,10 @@ function CalendarIcon() {
 function PinIcon() {
   return (
     <svg viewBox="0 0 24 24" width={14} height={14} aria-hidden="true">
-      <path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z" fill="currentColor" />
+      <path
+        d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"
+        fill="currentColor"
+      />
       <circle cx={12} cy={10} r={2.6} fill="var(--paper)" />
     </svg>
   );
@@ -389,9 +531,27 @@ function PinIcon() {
 
 function ShareIcon() {
   return (
-    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" className="inline-icon">
-      <path d="M12 3v12M7.5 7.5L12 3l4.5 4.5" stroke="currentColor" strokeWidth={2} fill="none" strokeLinecap="round" />
-      <path d="M8 11H6v10h12V11h-2" stroke="currentColor" strokeWidth={2} fill="none" strokeLinejoin="round" />
+    <svg
+      viewBox="0 0 24 24"
+      width={16}
+      height={16}
+      aria-hidden="true"
+      className="inline-icon"
+    >
+      <path
+        d="M12 3v12M7.5 7.5L12 3l4.5 4.5"
+        stroke="currentColor"
+        strokeWidth={2}
+        fill="none"
+        strokeLinecap="round"
+      />
+      <path
+        d="M8 11H6v10h12V11h-2"
+        stroke="currentColor"
+        strokeWidth={2}
+        fill="none"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -405,16 +565,21 @@ function PlaceHero({
   saved: boolean;
   onToggleSaved: () => void;
 }) {
-  const named = !place.fromDevice || place.name !== 'My location';
-  const sub = named
+  const hasPlaceName = !place.fromDevice || place.name !== 'My location';
+  const subtitle = hasPlaceName
     ? placeLabel(place)
     : `${place.latitude.toFixed(2)}°, ${place.longitude.toFixed(2)}°`;
+  const eyebrow = place.fromDevice ? 'Current location' : 'Your forecast';
+  const starAriaLabel = saved
+    ? `Remove ${place.name} from saved places`
+    : `Save ${place.name}`;
+  const starTitle = saved ? 'Saved' : 'Save this place';
 
   return (
     <div className="place-hero">
       <span className="place-eyebrow">
         <PinIcon />
-        <span>{place.fromDevice ? 'Current location' : 'Your forecast'}</span>
+        <span>{eyebrow}</span>
       </span>
       <div className="place-title-row">
         <h1>{place.name}</h1>
@@ -422,8 +587,8 @@ function PlaceHero({
           type="button"
           className="star"
           aria-pressed={saved}
-          aria-label={saved ? `Remove ${place.name} from saved places` : `Save ${place.name}`}
-          title={saved ? 'Saved' : 'Save this place'}
+          aria-label={starAriaLabel}
+          title={starTitle}
           onClick={onToggleSaved}
         >
           <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden="true">
@@ -437,7 +602,7 @@ function PlaceHero({
           </svg>
         </button>
       </div>
-      {sub && <p className="place-sub">{sub}</p>}
+      {subtitle && <p className="place-sub">{subtitle}</p>}
     </div>
   );
 }
@@ -457,6 +622,7 @@ function Now({
 }) {
   const { current, today } = model;
   const { label, sky } = describeCode(current.code);
+
   return (
     <section className="now" aria-label={`Current weather in ${place.name}`}>
       <div className="now-head">
@@ -465,7 +631,9 @@ function Now({
           <button
             type="button"
             className="refresh"
-            aria-label={refreshing ? 'Refreshing forecast' : 'Refresh forecast'}
+            aria-label={
+              refreshing ? 'Refreshing forecast' : 'Refresh forecast'
+            }
             title="Refresh forecast"
             disabled={refreshing}
             onClick={onRefresh}
@@ -497,42 +665,80 @@ function Now({
         <span className="now-cond">{label}</span>
         <span className="now-meta-line">
           <span>
-            High <strong>{formatTemp(today.maxC, unit)}</strong> · Low <strong>{formatTemp(today.minC, unit)}</strong>
+            High <strong>{formatTemp(today.maxC, unit)}</strong> · Low{' '}
+            <strong>{formatTemp(today.minC, unit)}</strong>
           </span>
-          <span className="now-feels">Feels like {formatTemp(current.feelsC, unit)}</span>
+          <span className="now-feels">
+            Feels like {formatTemp(current.feelsC, unit)}
+          </span>
         </span>
       </div>
       <dl className="now-metrics">
-        <WeatherMetric icon="sunrise" label="Sunrise" value={formatSunTime(today.sunrise)} />
-        <WeatherMetric icon="sunset" label="Sunset" value={formatSunTime(today.sunset)} />
-        <WeatherMetric icon="sun" label="Peak UV" value={today.peakUv?.toFixed(1) ?? '—'} />
-        <WeatherMetric icon="wind" label="Wind" value={formatWind(current.windKmh, unit)} />
+        <WeatherMetric
+          icon="sunrise"
+          label="Sunrise"
+          value={formatSunTime(today.sunrise)}
+        />
+        <WeatherMetric
+          icon="sunset"
+          label="Sunset"
+          value={formatSunTime(today.sunset)}
+        />
+        <WeatherMetric
+          icon="sun"
+          label="Peak UV"
+          value={today.peakUv?.toFixed(1) ?? '—'}
+        />
+        <WeatherMetric
+          icon="wind"
+          label="Wind"
+          value={formatWind(current.windKmh, unit)}
+        />
       </dl>
     </section>
   );
 }
 
-function formatSunTime(time: string | null): string {
-  if (!time) return '—';
-  const [hour, period] = formatHour(Number(time.slice(11, 13))).split(' ');
-  return `${hour}:${time.slice(14, 16)} ${period}`;
+function formatSunTime(isoTime: string | null): string {
+  if (!isoTime) return '—';
+  const clockPart = isoTime.split('T')[1];
+  if (!clockPart) return '—';
+  const [hourStr, minuteStr] = clockPart.split(':');
+  const [hour, period] = formatHour(Number(hourStr)).split(' ');
+  return `${hour}:${minuteStr} ${period}`;
 }
 
 function formatWind(kmh: number | null, unit: Unit): string {
   if (kmh === null || !Number.isFinite(kmh)) return '—';
-  return unit === 'F' ? `${Math.round(kmh / 1.609344)} mph` : `${Math.round(kmh)} km/h`;
+  if (unit === 'F') {
+    return `${Math.round(kmh / KMH_PER_MPH)} mph`;
+  }
+  return `${Math.round(kmh)} km/h`;
 }
 
 type WeatherDetailIcon = 'sunrise' | 'sunset' | 'sun' | 'wind' | 'drop';
 
 function DetailIcon({ kind }: { kind: WeatherDetailIcon }) {
   return (
-    <svg className="detail-icon" viewBox="0 0 24 24" width={20} height={20} aria-hidden="true"
-      fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className="detail-icon"
+      viewBox="0 0 24 24"
+      width={20}
+      height={20}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {(kind === 'sunrise' || kind === 'sunset') && (
         <>
           <path d="M3 18h18M6 15a6 6 0 0 1 12 0" fill="var(--sun)" />
-          <path d="M12 2v5M9.5 4.5 12 2l2.5 2.5" transform={kind === 'sunset' ? 'rotate(180 12 4.5)' : undefined} />
+          <path
+            d="M12 2v5M9.5 4.5 12 2l2.5 2.5"
+            transform={kind === 'sunset' ? 'rotate(180 12 4.5)' : undefined}
+          />
           <path d="M4 11l1.5 1M20 11l-1.5 1" />
         </>
       )}
@@ -543,13 +749,31 @@ function DetailIcon({ kind }: { kind: WeatherDetailIcon }) {
           <path d="M10 12h.1M14 12h.1M10.5 14q1.5 1.5 3 0" />
         </>
       )}
-      {kind === 'wind' && <path d="M3 9h12c3.5 0 3.5-5 0-5-1.3 0-2.2.7-2.5 1.7M2 13h16c3.5 0 3.5 5 0 5-1.3 0-2.2-.7-2.5-1.7M4 17h6" />}
-      {kind === 'drop' && <><path d="M12 3C9 7 6.5 9.8 6.5 13a5.5 5.5 0 0 0 11 0C17.5 9.8 15 7 12 3Z" fill="var(--wet)" /><path d="M9.5 13.5h.1m4.8 0h.1M10.5 16q1.5 1 3 0" /></>}
+      {kind === 'wind' && (
+        <path d="M3 9h12c3.5 0 3.5-5 0-5-1.3 0-2.2.7-2.5 1.7M2 13h16c3.5 0 3.5 5 0 5-1.3 0-2.2-.7-2.5-1.7M4 17h6" />
+      )}
+      {kind === 'drop' && (
+        <>
+          <path
+            d="M12 3C9 7 6.5 9.8 6.5 13a5.5 5.5 0 0 0 11 0C17.5 9.8 15 7 12 3Z"
+            fill="var(--wet)"
+          />
+          <path d="M9.5 13.5h.1m4.8 0h.1M10.5 16q1.5 1 3 0" />
+        </>
+      )}
     </svg>
   );
 }
 
-function WeatherMetric({ icon, label, value }: { icon: WeatherDetailIcon; label: string; value: string }) {
+function WeatherMetric({
+  icon,
+  label,
+  value,
+}: {
+  icon: WeatherDetailIcon;
+  label: string;
+  value: string;
+}) {
   return (
     <div>
       <DetailIcon kind={icon} />
@@ -559,30 +783,48 @@ function WeatherMetric({ icon, label, value }: { icon: WeatherDetailIcon; label:
   );
 }
 
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const weekday = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  timeZone: 'UTC',
+});
 
-function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Unit }) {
+function DailyOutlook({
+  days,
+  unit,
+}: {
+  days: WeatherModel['outlook'];
+  unit: Unit;
+}) {
   const weekMin = Math.min(...days.map((d) => d.minC));
   const weekMax = Math.max(...days.map((d) => d.maxC));
   const span = Math.max(weekMax - weekMin, 1);
+  const heading = days.length === 7 ? '7-day outlook' : 'Daily outlook';
 
   return (
     <section className="outlook" aria-labelledby="outlook-heading">
       <div className="section-head">
         <h2 id="outlook-heading">
           <CalendarIcon />
-          <span>{days.length === 7 ? '7-day outlook' : 'Daily outlook'}</span>
+          <span>{heading}</span>
         </h2>
-        <span className="section-meta">Daily forecast</span>
       </div>
       <ul>
         {days.map((day, i) => {
+          const isToday = i === 0;
           const condition = day.code === null ? null : describeCode(day.code);
           const leftPct = ((day.minC - weekMin) / span) * 100;
-          const widthPct = Math.max(((day.maxC - day.minC) / span) * 100, 10);
+          const widthPct = Math.max(
+            ((day.maxC - day.minC) / span) * 100,
+            MIN_RANGE_BAR_PCT,
+          );
+          const label = isToday
+            ? 'Today'
+            : weekday.format(new Date(`${day.date}T00:00:00Z`));
+          const popText = day.pop === null ? '—' : `${day.pop}%`;
+
           return (
             <li key={day.date}>
-              <time dateTime={day.date}>{i === 0 ? 'Today' : weekday.format(new Date(day.date))}</time>
+              <time dateTime={day.date}>{label}</time>
               <span className="outlook-sky">
                 {condition && (
                   <>
@@ -597,7 +839,7 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
               <span className="outlook-stat" title="Precipitation chance">
                 <DetailIcon kind="drop" />
                 <span className="visually-hidden">Precipitation chance </span>
-                {day.pop === null ? '—' : `${day.pop}%`}
+                {popText}
               </span>
               <span className="outlook-stat" title="Max wind">
                 <DetailIcon kind="wind" />
@@ -607,7 +849,10 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
               <span className="outlook-range" aria-hidden="true">
                 <span className="range-lo">{formatTemp(day.minC, unit)}</span>
                 <span className="range-track">
-                  <span className="range-fill" style={{ left: `${leftPct}%`, width: `${widthPct}%` }} />
+                  <span
+                    className="range-fill"
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                  />
                 </span>
                 <span className="range-hi">{formatTemp(day.maxC, unit)}</span>
               </span>
@@ -619,7 +864,7 @@ function DailyOutlook({ days, unit }: { days: WeatherModel['outlook']; unit: Uni
   );
 }
 
-function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
+function Hourly({ hours, unit }: { hours: Hour[]; unit: Unit }) {
   const listRef = useRef<HTMLOListElement>(null);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(true);
@@ -627,23 +872,25 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
   const syncScroll = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    setCanPrev(el.scrollLeft > 4);
-    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    setCanPrev(el.scrollLeft > SCROLL_EDGE_PX);
+    setCanNext(
+      el.scrollLeft + el.clientWidth < el.scrollWidth - SCROLL_EDGE_PX,
+    );
   }, []);
 
   useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    el.scrollLeft = 0;
     syncScroll();
     window.addEventListener('resize', syncScroll);
     return () => window.removeEventListener('resize', syncScroll);
-  }, [model.hours, syncScroll]);
+  }, [hours, syncScroll]);
 
   const scrollByPage = (dir: -1 | 1) => {
     const el = listRef.current;
     if (!el) return;
-    el.scrollBy({ left: dir * (el.clientWidth + 10), behavior: 'smooth' });
+    el.scrollBy({
+      left: dir * (el.clientWidth + HOURLY_SCROLL_GAP_PX),
+      behavior: 'smooth',
+    });
   };
 
   return (
@@ -654,7 +901,7 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
           <span>Hour by hour</span>
         </h2>
         <div className="section-meta-group">
-          <span className="section-meta">Next {model.hours.length} hours</span>
+          <span className="section-meta">Next {hours.length} hours</span>
           <div className="hourly-nav">
             <button
               type="button"
@@ -662,7 +909,17 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
               disabled={!canPrev}
               onClick={() => scrollByPage(-1)}
             >
-              <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                viewBox="0 0 24 24"
+                width={16}
+                height={16}
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <path d="M15 6l-6 6 6 6" />
               </svg>
             </button>
@@ -672,28 +929,61 @@ function Hourly({ model, unit }: { model: WeatherModel; unit: Unit }) {
               disabled={!canNext}
               onClick={() => scrollByPage(1)}
             >
-              <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                viewBox="0 0 24 24"
+                width={16}
+                height={16}
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <path d="M9 6l6 6-6 6" />
               </svg>
             </button>
           </div>
         </div>
       </div>
-      <ol ref={listRef} tabIndex={0} aria-labelledby="hourly-heading" onScroll={syncScroll}>
-        {model.hours.map((h, i) => {
+
+      <ol
+        ref={listRef}
+        tabIndex={0}
+        aria-labelledby="hourly-heading"
+        onScroll={syncScroll}
+      >
+        {hours.map((h, i) => {
           const { sky, label } = describeCode(h.code);
           const pop = h.pop ?? 0;
+          const tileLabel = i === 0 ? 'Now' : formatHour(h.hour);
+          const tempText = formatTemp(h.tempC, unit);
+
+          const ariaParts = [tileLabel, label, tempText];
+          if (h.pop !== null) {
+            ariaParts.push(`${pop}% chance of precipitation`);
+          }
+
+          const popText = h.pop === null ? '–' : `${pop}% rain`;
+          const barHeightPct = Math.max(pop, MIN_POP_BAR_PCT);
+
           return (
-            <li key={h.time} className={isWetHour(h) ? 'wet' : ''}>
-              <span className="h-time">{i === 0 ? 'Now' : formatHour(h.hour)}</span>
+            <li
+              key={h.time}
+              className={isWetHour(h) ? 'wet' : undefined}
+              aria-label={ariaParts.join(', ')}
+            >
+              <span className="h-time">{tileLabel}</span>
               <SkyIcon sky={sky} isDay={h.isDay} />
-              <span className="visually-hidden">{label}</span>
-              <span className="h-temp">{formatTemp(h.tempC, unit)}</span>
+              <span className="h-temp">{tempText}</span>
               <span className="h-pop" title="Chance of precipitation">
                 <span className="h-bar-track">
-                  <span className="h-bar" style={{ height: `${Math.max(pop, 4)}%` }} />
+                  <span
+                    className="h-bar"
+                    style={{ height: `${barHeightPct}%` }}
+                  />
                 </span>
-                <span className="h-pct">{h.pop === null ? '–' : `${pop}% rain`}</span>
+                <span className="h-pct">{popText}</span>
               </span>
             </li>
           );

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RequestError, searchPlaces } from './api';
+import { fetchForecast, RequestError, searchPlaces } from './api';
 
 const minden = { name: 'Minden', latitude: 38.95, longitude: -119.76, admin1: 'Nevada', admin2: 'Douglas', country: 'United States', country_code: 'US' };
 const mindenLA = { name: 'Minden', latitude: 32.6, longitude: -93.28, admin1: 'Louisiana', country: 'United States', country_code: 'US' };
@@ -148,5 +148,43 @@ describe('request retries', () => {
     vi.stubGlobal('fetch', fetchMock);
     await expect(searchPlaces('minden')).rejects.toMatchObject({ name: 'AbortError' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fetchForecast', () => {
+  it('bypasses the browser HTTP cache when fetching live forecasts', async () => {
+    const raw = {
+      timezone: 'America/Los_Angeles',
+      utc_offset_seconds: -28800,
+      current: {
+        time: '2026-12-03T13:30',
+        temperature_2m: 15,
+        apparent_temperature: 13,
+        weather_code: 0,
+        is_day: 1,
+        wind_speed_10m: 10,
+        precipitation: 0,
+      },
+      hourly: {
+        time: ['2026-12-03T13:00'],
+        temperature_2m: [15],
+        precipitation_probability: [0],
+        precipitation: [0],
+        weather_code: [0],
+        is_day: [1],
+      },
+      daily: {
+        time: ['2026-12-03'],
+        temperature_2m_max: [16],
+        temperature_2m_min: [8],
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(raw), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchForecast(36.9741, -122.0308);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('api.open-meteo.com/v1/forecast'),
+      expect.objectContaining({ cache: 'no-store' }),
+    );
   });
 });

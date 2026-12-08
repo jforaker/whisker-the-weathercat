@@ -216,4 +216,11 @@ describe('replaying a cached forecast', () => {
     const r = { ...raw, utc_offset_seconds: -5 * 3600 };
     expect(placeNow(r, Date.UTC(2026, 11, 1, 14, 30))).toBe('2026-12-01T09:30');
   });
+
+  it('preserves hourly precipitation when replaying a wet hour', () => {
+    const wetRaw = forecast({ nowHour: 9, precip: { 16: 2.4 }, codes: { 16: 63 } });
+    const m = buildModel(wetRaw, place, '2026-12-01T16:00')!;
+    expect(m.current.precipMm).toBe(2.4);
+    expect(chooseMood(m)).toBe('rainy');
+  });
 });

@@ -104,15 +104,7 @@ export function buildModel(raw: RawForecast, place: Place, now?: string): Weathe
 
   const hours: Hour[] = [];
   for (let i = start; i < h.time.length && hours.length < 24; i++) {
-    hours.push({
-      time: h.time[i],
-      hour: hourOf(h.time[i]),
-      tempC: h.temperature_2m[i],
-      pop: h.precipitation_probability?.[i] ?? null,
-      precipMm: h.precipitation?.[i] ?? 0,
-      code: h.weather_code[i],
-      isDay: h.is_day[i] === 1,
-    });
+    hours.push(readHour(h, i));
   }
 
   const date = nowIso.slice(0, 10);
@@ -141,7 +133,7 @@ export function buildModel(raw: RawForecast, place: Place, now?: string): Weathe
         code: h.weather_code[start],
         isDay: h.is_day[start] === 1,
         windKmh: h.wind_speed_10m?.[start] ?? c.wind_speed_10m,
-        precipMm: 0,
+        precipMm: h.precipitation?.[start] ?? 0,
       };
 
   const daily = raw.daily;
@@ -183,4 +175,16 @@ export function formatTemp(celsius: number, unit: Unit): string {
 export function formatHour(hour: number): string {
   const h = hour % 12 === 0 ? 12 : hour % 12;
   return `${h} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+function readHour(h: RawForecast['hourly'], i: number): Hour {
+  return {
+    time: h.time[i],
+    hour: hourOf(h.time[i]),
+    tempC: h.temperature_2m[i],
+    pop: h.precipitation_probability?.[i] ?? null,
+    precipMm: h.precipitation?.[i] ?? 0,
+    code: h.weather_code[i],
+    isDay: h.is_day[i] === 1,
+  };
 }
